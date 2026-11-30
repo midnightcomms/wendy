@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wendy — Web Evidence Scanner</title>
+  <link rel="icon" href="/brand.png" type="image/png">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/dark.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Wendy — scan history"><img src="/brand.png" class="brand-mark" alt=""><span><strong>Wendy</strong><small><b class="brand-initial">W</b>eb <b class="brand-initial">E</b>numeration and <b class="brand-initial">N</b>etwork <b class="brand-initial">D</b>iagnostics for <b class="brand-initial">Y</b>ou</small></span></a>
+    <div class="topbar-actions">
+      <button id="search-toggle" class="search-toggle" type="button" aria-expanded="false" aria-controls="search-panel" aria-label="Open search"><span aria-hidden="true">⌕</span> Search <span class="search-chevron" aria-hidden="true">⌄</span></button>
+      <button id="theme-toggle" class="topbar-control" type="button" aria-label="Enable dark mode"><span aria-hidden="true">☾</span> Dark mode</button>
+      <button id="settings-toggle" class="topbar-control" type="button" aria-expanded="false" aria-controls="settings-panel"><span aria-hidden="true">⚙</span> Settings</button>
+      <button id="logout-button" class="topbar-control" type="button"><span aria-hidden="true">↪</span> Sign out</button>
+      <span class="port">localhost : 3737</span>
+    </div>
+    <section id="settings-panel" class="card settings-panel" aria-label="Wendy settings" hidden>
+      <div class="section-title"><div><h2>API keys</h2><p>Stored in Wendy’s private container data. Changes take effect immediately; saved values stay hidden.</p></div></div>
+      <form id="settings-form" autocomplete="off">
+        <div id="settings-key-fields" class="settings-key-fields"></div>
+        <div class="settings-footer"><span id="settings-status" role="status"></span><button id="settings-save" class="primary" type="submit">Save keys</button></div>
+      </form>
+      <div class="auth-settings">
+        <h3>Account security</h3>
+        <p id="account-notice" role="status"></p>
+        <form id="password-form" autocomplete="off">
+          <label for="current-password">Current password</label><input id="current-password" type="password" autocomplete="current-password" required>
+          <label for="new-password">New password (at least 12 characters)</label><input id="new-password" type="password" autocomplete="new-password" minlength="12" required>
+          <div class="settings-footer"><span id="password-status" role="status"></span><button class="primary" type="submit">Change password</button></div>
+        </form>
+      </div>
+    </section>
+    <section id="search-panel" class="card global-search" aria-label="Search scan evidence" hidden>
+      <div class="section-title"><div><h2>Search scans</h2><p>Search sites, software, network data, and captured content.</p></div><span class="section-icon">⌕</span></div>
+      <div class="global-search-input"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search scans or choose a field…" aria-label="Search all indexed scan evidence" autocomplete="off"><kbd>/</kbd></div>
+      <div class="search-pivots" aria-label="Common search pivots"><span>Quick pivots</span>
+        <button type="button" data-pivot="performance">Performance</button><button type="button" data-pivot="frame">Frame</button><button type="button" data-pivot="worker">Worker</button><button type="button" data-pivot="websocket">WebSocket</button><button type="button" data-pivot="form">Form</button><button type="button" data-pivot="storage">Storage</button><button type="button" data-pivot="pwa">PWA</button>
+        <button type="button" data-pivot="browser">Browser diagnostic</button><button type="button" data-pivot="request">Request</button><button type="button" data-pivot="qr">QR URL</button><button type="button" data-pivot="sha256">SHA-256</button>
+        <button type="button" data-pivot="domain">Domain</button><button type="button" data-pivot="referrer">Referrer</button><button type="button" data-pivot="definition">Definition</button><button type="button" data-pivot="apikey">API key</button><button type="button" data-pivot="agent">Browser profile</button><button type="button" data-pivot="dns">DNS record</button><button type="button" data-pivot="whois">Registration</button><button type="button" data-pivot="ip">IP</button><button type="button" data-pivot="asn">ASN / Org</button><button type="button" data-pivot="geo">Geo</button><button type="button" data-pivot="cert">Certificate</button><button type="button" data-pivot="csp">CSP source</button><button type="button" data-pivot="favicon">Favicon hash</button><button type="button" data-pivot="fingerprint">Site fingerprint</button><button type="button" data-pivot="serving">Serving stack</button><button type="button" data-pivot="cdn">CDN</button><button type="button" data-pivot="traffic">Traffic</button><button type="button" data-pivot="zeek">Zeek</button><button type="button" data-pivot="suricata">Suricata</button><button type="button" data-pivot="hosting">Hosting signal</button><button type="button" data-pivot="cookie">Cookie</button><button type="button" data-pivot="sha1">Response SHA-1</button><button type="button" data-pivot="file">File</button><button type="button" data-pivot="yara">YARA-X</button><button type="button" data-pivot="header">Header</button><button type="button" data-pivot="component">Component</button><button type="button" data-pivot="technology">Technology evidence</button><button type="button" data-pivot="dast">Security rule</button><button type="button" data-pivot="owasp">OWASP category</button><button type="button" data-pivot="cve">CVE</button><button type="button" data-pivot="epss">FIRST EPSS</button><button type="button" data-pivot="safebrowsing">Safe Browsing</button><button type="button" data-pivot="shodan">InternetDB</button><button type="button" data-pivot="ja3s">JA3S</button><button type="button" data-pivot="ja4s">JA4S</button><button type="button" data-pivot="url">URL</button><button type="button" data-pivot="content">Page content</button><button type="button" data-pivot="urlscan">urlscan</button>
+        <button type="button" data-pivot="tranco">Tranco top rank</button>
+      </div>
+      <div class="search-panel-footer"><div id="search-status" class="search-status" role="status"></div><button id="view-search-results" class="primary" type="button">View results</button></div>
+    </section>
+  </header>
+  <main>
+    <section class="intro">
+      <div><p class="eyebrow">WEB EVIDENCE</p><h1>See what a site reveals.</h1><p>Capture traffic, identify technologies, and review security findings.</p></div>
+      <div class="intro-stat"><span id="total-scans">0</span><small>saved scans</small></div>
+    </section>
+    <section class="card submit-card">
+      <div class="section-title"><div><h2>New scan</h2><p>Paste text containing domains or URLs, or upload a .txt or .csv list. Query strings are omitted.</p></div><span class="section-icon">↗</span></div>
+      <textarea id="targets" rows="4" placeholder="Sites to check: example.com, https://another-site.org"></textarea>
+      <details class="browser-profiles"><summary>Browser user agents <span id="profile-count">Chromium (default)</span></summary>
+        <p class="muted">Each selected profile runs a separate scan per site. Mobile profiles use touch and a phone viewport; all profiles render in Chromium.</p>
+        <div class="browser-profile-actions"><button id="profile-default" type="button" class="action">Default only</button><button id="profile-all" type="button" class="action">Select all</button></div>
+        <div id="agent-profiles" class="browser-profile-grid" role="group" aria-label="Browser user agent profiles"></div>
+      </details>
+      <div class="network-route"><label for="network-mode">Network route</label><select id="network-mode"><option value="direct">Direct</option><option value="tor">Tor</option></select><span id="tor-status" role="status">Checking Tor…</span></div>
+      <label class="referrer-field" for="referrer-url">HTTP referrer URL <span>optional</span><input id="referrer-url" type="url" placeholder="https://example.org/source" autocomplete="off"></label>
+      <label class="bulk-mode-option"><span class="bulk-mode-copy"><strong>Open directory mode</strong><small>Download listed files and show a focused report with SHA-1 and SHA-256 hashes. Limits: 10,000 files, 1,000 directories, 512 MiB per file, 2 GiB total.</small></span><span class="bulk-mode-control"><input id="bulk-directory" type="checkbox" role="switch" aria-label="Open directory mode"><span class="bulk-mode-slider" aria-hidden="true"></span><span id="bulk-mode-state" class="bulk-mode-state" aria-hidden="true">Off</span></span></label>
+      <div class="submit-row"><label class="file-label"><span class="upload-icon" aria-hidden="true">＋</span><span>Add .txt or .csv files</span><input id="files" type="file" accept=".txt,.csv" multiple></label><span id="file-count"></span>
+        <button id="random-tranco-button" class="action random-tranco-button" type="button" aria-label="Scan a random Tranco site" title="Random Tranco site">
+          <img src="/random-tranco-die.png" alt="" width="44" height="44" draggable="false">
+        </button><button id="scan-button" class="primary">Start scans</button></div>
+      <details class="browser-profiles scan-notes"><summary>Scan notes</summary>
+        <p class="muted">Tor uses remote DNS and a separate circuit per scan. Direct DNS, IP enrichment, and Safe Browsing are skipped. Startup may take time.</p>
+        <p class="muted">The custom referrer applies to the main-page request and fallback; resources follow browser behavior.</p>
+        <p class="muted">Random Tranco uses the selected profiles and route. It ignores entered targets, uploads, referrer, and directory mode.</p>
+        <p class="muted">Safe Browsing checks main-page URLs without query strings. Results may miss threats or include false positives.</p>
+      </details>
+      <div id="submit-message" role="status"></div>
+    </section>
+    <section class="workspace">
+      <aside class="card sidebar">
+        <div class="section-title"><div><h2>Scan History</h2><p id="timeline-status">Grouped by status · Newest first</p></div></div>
+        <div class="timeline-toolbar" aria-label="Scan selection"><span id="selection-count" role="status">0 selected</span><button id="clear-selection" class="action" type="button" hidden>Clear selection</button><button id="delete-selected" class="action delete-action" type="button" disabled>Delete selected</button></div>
+        <div id="scan-list" class="scan-list"></div>
+        <button id="load-more" type="button" class="action load-more" hidden>Load more</button>
+      </aside>
+      <section id="report" class="card report"><div class="empty"><img src="/brand.png" class="empty-mark" alt=""><h2>Open a report</h2><p>Select a scan from history.</p></div></section>
+    </section>
+    <footer>Findings reflect observed evidence. Review inferred technologies and advisory matches.</footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,53 @@
+name: wendy
+
+services:
+  wendy:
+    build: .
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:3737:3737"
+    environment:
+      APP_DATA_DIR: /data
+      PORT: 3737
+      TZ: UTC
+      SCAN_WORKERS: ${SCAN_WORKERS:-5}
+      WENDY_REPLAY_ISOLATED: "1"
+    volumes:
+      - wendy-data:/data
+      - ./local-rules:/app/local-rules:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m
+    shm_size: 4gb
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3737/api/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  replay:
+    image: wendy-wendy
+    command: ["python", "-m", "wendy.dast_worker"]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    environment:
+      APP_DATA_DIR: /data
+      TZ: UTC
+    volumes:
+      - wendy-data:/data
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m
+    shm_size: 2gb
+    depends_on:
+      wendy:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  wendy-data:

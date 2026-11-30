@@ -1,0 +1,12 @@
+playwright==1.64.1
+dnspython==2.9.2
+Pillow==13.0.0
+tree-sitter==0.26.1
+tree-sitter-javascript==0.25.0
+defusedxml==0.7.1
+cryptography==50.0.2
+sqlcipher3==0.6.5
+zxing-cpp==3.2.0.post1
+python-magic==0.4.27
+pyzipper==0.4.0
+yara-x==1.25.0

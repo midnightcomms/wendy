@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in — Wendy</title>
+  <link rel="stylesheet" href="/login.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <main class="login-card">
+    <div class="brand"><img src="/brand.png" alt="" width="76" height="76"><h1>Wendy</h1></div>
+    <h2>Sign in</h2>
+    <p class="intro">Sign in to unlock your reports.</p>
+    <form id="login-form">
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" required autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <p id="login-error" role="alert"></p>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>

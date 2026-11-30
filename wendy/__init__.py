@@ -1,0 +1,1 @@
+"""Wendy website scanner."""

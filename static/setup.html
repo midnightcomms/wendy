@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secure your account — Wendy</title>
+  <link rel="stylesheet" href="/login.css">
+  <script src="/setup.js" defer></script>
+</head>
+<body>
+  <main class="login-card">
+    <div class="brand"><img src="/brand.png" alt="" width="76" height="76"><div><h1>Wendy</h1><p>Web Enumeration and Network Diagnostics for You</p></div></div>
+    <h2>Secure your account</h2>
+    <p class="intro">Set a private password to encrypt and unlock your saved reports.</p>
+    <form id="setup-form">
+      <label for="current">Current password</label>
+      <input id="current" type="password" autocomplete="current-password" required>
+      <label for="replacement">New password (at least 12 characters)</label>
+      <input id="replacement" type="password" autocomplete="new-password" minlength="12" required>
+      <label for="confirmation">Confirm new password</label>
+      <input id="confirmation" type="password" autocomplete="new-password" required>
+      <p id="setup-error" role="alert"></p>
+      <button type="submit">Secure reports</button>
+    </form>
+  </main>
+</body>
+</html>

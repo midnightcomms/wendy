@@ -1,0 +1,7 @@
+ClientOnly 1
+DataDirectory /data/tor
+SocksPort 127.0.0.1:9050 IsolateSOCKSAuth
+ClientRejectInternalAddresses 1
+ClientDNSRejectInternalAddresses 1
+SafeSocks 1
+Log notice stdout

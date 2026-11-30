@@ -1,0 +1,1 @@
+Place optional `local.rules` (Suricata signatures) and `local.zeek` (Zeek policy script) here. Wendy reads them on every new scan, so edits do not need an image rebuild. Invalid rules are reported in the Traffic tab while the site scan remains available.

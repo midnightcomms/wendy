@@ -1,0 +1,2 @@
+# Preserve the pinned upstream rule snapshot byte for byte.
+rules/nextron/** -whitespace
