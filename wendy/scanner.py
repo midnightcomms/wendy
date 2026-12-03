@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import logging
 import os
 import re
+import threading
 import time
+from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
@@ -32,6 +35,53 @@ from .user_agents import profile as user_agent_profile
 
 
 MAX_HTML = 8 * 1024 * 1024
+LOG = logging.getLogger(__name__)
+
+
+@contextmanager
+def bounded_playwright(factory, seconds: int):
+    """Release a worker if a browser call or HAR close stops responding."""
+    manager = factory()
+    expired = threading.Event()
+    timer = None
+
+    def stop_driver() -> None:
+        expired.set()
+        driver = manager._connection._transport._proc
+        if driver is not None and driver.returncode is None:
+            try:
+                driver.kill()
+            except ProcessLookupError:
+                pass
+
+    try:
+        with manager as playwright:
+            timer = threading.Timer(seconds, stop_driver)
+            timer.daemon = True
+            timer.start()
+            yield playwright
+    except Exception as exc:
+        if expired.is_set():
+            raise TimeoutError(f"Browser capture exceeded {seconds} seconds") from exc
+        raise
+    finally:
+        if timer is not None:
+            timer.cancel()
+
+
+def retained_main_body(response, response_by_request: dict) -> bytes:
+    """Read the main document saved by the requestfinished handler."""
+    item = response_by_request.get(response.request)
+    path = item.get("body_path") if item else None
+    if not path:
+        raise RuntimeError("Main response body did not finish during capture")
+    with gzip.open(path, "rb") as handle:
+        raw = handle.read(MAX_HTML + 1)
+    if len(raw) > MAX_HTML:
+        raise RuntimeError("Page HTML exceeds the 8 MiB capture limit")
+    if hashlib.sha1(raw, usedforsecurity=False).hexdigest() != item["body_sha1"]:
+        raise RuntimeError("Saved main response body failed integrity check")
+    return raw
 
 
 class PageInspector(HTMLParser):
@@ -214,7 +264,7 @@ def capture(scan: dict, proxy: RestrictedProxy) -> None:
     browser_observations = BrowserObservations()
     surface: dict = {}
     performance: dict = {}
-    with sync_playwright() as playwright:
+    with bounded_playwright(sync_playwright, 180 if tor_mode else 120) as playwright:
         browser_args = ["--proxy-bypass-list=<-loopback>", "--disable-background-networking",
                         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--dns-prefetch-disable"]
         target_port = urlsplit(target).port
@@ -351,7 +401,16 @@ def capture(scan: dict, proxy: RestrictedProxy) -> None:
             return active_page
 
         def collect_csp(active_page) -> None:
+            page_parts = urlsplit(active_page.url)
+            page_origin = (page_parts.scheme, page_parts.hostname,
+                           page_parts.port or (443 if page_parts.scheme == "https" else 80))
             for frame in active_page.frames:
+                if frame != active_page.main_frame:
+                    frame_parts = urlsplit(frame.url)
+                    frame_origin = (frame_parts.scheme, frame_parts.hostname,
+                                    frame_parts.port or (443 if frame_parts.scheme == "https" else 80))
+                    if frame_origin != page_origin:
+                        continue
                 try:
                     browser_observations.csp(frame.evaluate("window.__wendyCspEvents || []"))
                 except Exception:
@@ -412,6 +471,7 @@ def capture(scan: dict, proxy: RestrictedProxy) -> None:
                 if fallback is not None:
                     collect_csp(fallback[0])
                     fallback[0].close()
+            LOG.info("Scan %s: page selected; collecting DOM and browser state", scan_id)
             page.wait_for_timeout(1200)
             try:
                 page.wait_for_load_state("networkidle", timeout=4000)
@@ -419,6 +479,7 @@ def capture(scan: dict, proxy: RestrictedProxy) -> None:
                 pass
             runtime_signals = runtime_snapshot(page)
             dom = page.content()
+            LOG.info("Scan %s: DOM collected; inspecting page surface", scan_id)
             for frame in page.frames:
                 browser_observations.frame_snapshot(frame)
             try:
@@ -435,11 +496,13 @@ def capture(scan: dict, proxy: RestrictedProxy) -> None:
                 surface = {"version": 1, "status": "unavailable", "error": str(exc)[:200],
                            "forms": [], "storage": [], "manifests": [],
                            "service_worker_references": [], "service_workers_blocked": True}
-            raw = response.body()
+            # Asking Playwright for the same body again can wait forever.
+            raw = retained_main_body(response, response_by_request)
             headers = response.all_headers()
             final_url = page.url
             status_code = response.status
             redirects = redirects_by_page[page]
+            LOG.info("Scan %s: page surface collected; capturing screenshots", scan_id)
             screenshot = page.screenshot(type="jpeg", quality=75, full_page=True, timeout=15000)
             viewport = page.screenshot(type="jpeg", quality=80, full_page=False, timeout=15000)
             if not any(item["is_main"] and item["url"] == response.url for item in observed_responses):
@@ -467,6 +530,7 @@ def capture(scan: dict, proxy: RestrictedProxy) -> None:
                 pass
             collect_csp(page)
         finally:
+            LOG.info("Scan %s: closing browser context", scan_id)
             context.close()
             browser.close()
             # Keep failure evidence even when both navigation attempts fail.

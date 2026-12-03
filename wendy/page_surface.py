@@ -207,6 +207,7 @@ def capture_surface(context, page, main_dom: str, observed_responses: list[dict]
                     manifest_fetcher: Callable[[str], tuple[str, bytes, str]] | None = None,
                     artifact_dir: Path | None = None) -> dict:
     frames = page.frames
+    page_origin = _origin(page.url)
     report = {"version": VERSION, "forms": [], "storage": [], "manifests": [],
               "service_worker_references": [], "service_workers_blocked": True,
               "truncated": {"frames": max(0, len(frames) - MAX_FRAMES), "forms": 0,
@@ -216,6 +217,11 @@ def capture_surface(context, page, main_dom: str, observed_responses: list[dict]
     for frame in frames[:MAX_FRAMES]:
         try:
             frame_url = frame.url
+            # An unresolved or third-party iframe can keep frame.content()
+            # pending indefinitely. Site-owned forms and storage are the
+            # surface reported here; other frames remain in traffic evidence.
+            if frame != page.main_frame and _origin(frame_url) != page_origin:
+                continue
             dom = main_dom if frame == page.main_frame else frame.content()
         except Exception:
             continue

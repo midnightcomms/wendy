@@ -108,6 +108,20 @@ class PageSurfaceTests(unittest.TestCase):
         self.assertEqual(report["local_storage"]["keys"], ["session_key"])
         self.assertNotIn("error", report)
 
+    def test_unresolved_third_party_frame_does_not_block_site_surface(self):
+        class UnresolvedFrame:
+            url = ""
+
+            def content(self):
+                raise AssertionError("Unresolved iframe content was requested")
+
+        page = _FakePage(_FakeFrame())
+        page.frames.append(UnresolvedFrame())
+        report = capture_surface(_FakeContext(), page,
+                                 '<form action="/submit"><input name="q"></form>', [])
+        self.assertEqual(len(report["forms"]), 1)
+        self.assertEqual(len(report["storage"]), 1)
+
     def test_missing_same_origin_manifest_is_fetched_once_and_archived(self):
         calls = []
         body = b'{"name":"Fetched App","start_url":"/home?token=private"}'

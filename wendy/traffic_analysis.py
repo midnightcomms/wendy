@@ -92,7 +92,8 @@ def analyze_traffic(capture: dict) -> dict:
         rule_path = suricata_dir / "active.rules"
         rule_path.write_text("\n".join(path.read_text() for path in rules) + "\n")
         command = [suricata, "-c", "/etc/suricata/suricata.yaml", "-r", str(pcap),
-                   "-l", str(suricata_dir), "-S", str(rule_path), "--runmode", "single"]
+                   "-l", str(suricata_dir), "-S", str(rule_path), "--runmode", "single",
+                   "--set", "detect.sgh-mpm-caching=no"]
         result["suricata"].update(_run(command, suricata_dir))
         counts: Counter[str] = Counter()
         alerts = []

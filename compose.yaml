@@ -31,6 +31,8 @@ services:
   replay:
     image: wendy-wendy
     command: ["python", "-m", "wendy.dast_worker"]
+    healthcheck:
+      disable: true
     init: true
     read_only: true
     cap_drop: [ALL]

@@ -73,7 +73,8 @@ def lookup(host: str, conn: sqlite3.Connection | None = None) -> dict | None:
             conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
         except (OSError, sqlite3.Error):
             return None
-    assert conn is not None
+    if conn is None:
+        return None
     try:
         metadata = _read_metadata(conn)
         result = {"rank": None, "domain": None, "list_id": metadata["list_id"],

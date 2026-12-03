@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import api_keys, artifact_store, auth_store, bulk_inspect, directory_bulk, dns_records, epss, ip_intel, key_channel, qr_codes, rdap, safe_browsing, settings_store, shodan_internetdb, storage, target_extract, technology, tranco, urlscan, whois_lookup
+from . import api_keys, artifact_store, auth_store, bulk_inspect, directory_bulk, dns_records, epss, ip_intel, key_channel, qr_codes, rdap, report_export, safe_browsing, settings_store, shodan_internetdb, storage, target_extract, technology, tranco, urlscan, whois_lookup
 from .image_preview import LARGE_PREVIEW_SIZE, MAX_SOURCE_BYTES, render_image_preview
 from .network import normalize_target, start_proxy, validate_referrer
 from .scanner import capture, cyclonedx
@@ -131,10 +131,12 @@ def start_tor() -> None:
     except OSError as exc:
         LOG.error("Tor service could not start: %s", exc)
         return
+    process = TOR_PROCESS
     def read_log() -> None:
         global TOR_PROGRESS
-        assert TOR_PROCESS and TOR_PROCESS.stdout
-        for line in TOR_PROCESS.stdout:
+        if process is None or process.stdout is None:
+            return
+        for line in process.stdout:
             match = re.search(r"Bootstrapped (\d+)%", line)
             if match:
                 TOR_PROGRESS = int(match.group(1))
@@ -960,6 +962,9 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         output = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, dir="/dev/shm")
         hashes = {}
+        report_images = {"brand": report_export.brand_image()}
+        response_previews: dict[str, dict] = {}
+        preview_bytes = 0
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
             for kind, filename in (("raw_html_path", "raw.html"), ("dom_path", "rendered.html"),
                                    ("screenshot_path", "full-page.jpg"), ("viewport_path", "viewport.jpg"),
@@ -969,12 +974,18 @@ class AppHandler(BaseHTTPRequestHandler):
                     data = artifact_store.read_gzip(path) if filename.endswith(".html") else artifact_store.read_bytes(path)
                     archive.writestr(filename, data)
                     hashes[filename] = hashlib.sha256(data).hexdigest()
+                    if filename in {"full-page.jpg", "viewport.jpg"}:
+                        report_images["full" if filename == "full-page.jpg" else "viewport"] = report_export.data_image(data, "image/jpeg")
             favicon = scan.get("favicon_path")
             if favicon and Path(favicon).is_file():
                 filename = Path(favicon).name
                 data = artifact_store.read_bytes(favicon)
                 archive.writestr(filename, data)
                 hashes[filename] = hashlib.sha256(data).hexdigest()
+                favicon_mime = {".png": "image/png", ".ico": "image/x-icon", ".jpg": "image/jpeg",
+                                ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}.get(Path(filename).suffix.lower())
+                if favicon_mime:
+                    report_images["favicon"] = report_export.data_image(data, favicon_mime)
             for response in scan["responses"]:
                 if not response["body_available"]:
                     continue
@@ -997,6 +1008,30 @@ class AppHandler(BaseHTTPRequestHandler):
                         digest.update(chunk)
                 response["archive_path"] = filename
                 hashes[filename] = digest.hexdigest()
+                preview_key = str(response["response_index"])
+                if preview_bytes < 4 * 1024 * 1024 and response.get("body_size") is not None:
+                    if response["file_group"] == "image" and response["body_size"] <= MAX_SOURCE_BYTES:
+                        try:
+                            with artifact_store.open_gzip(path) as body:
+                                image_data = body.read(MAX_SOURCE_BYTES + 1)
+                            preview, mime = render_image_preview(image_data, stored["content_type"])
+                            encoded = report_export.data_image(preview, mime)
+                            if len(encoded) + preview_bytes <= 4 * 1024 * 1024:
+                                response_previews[preview_key] = {"kind": "image", "src": encoded}
+                                preview_bytes += len(encoded)
+                        except (OSError, EOFError, ValueError):
+                            pass
+                    elif response["file_group"] in {"document", "script", "stylesheet", "data"}:
+                        try:
+                            with artifact_store.open_gzip(path) as body:
+                                prefix = body.read(16_385)
+                            text_preview = prefix[:16_384].decode("utf-8", "replace")
+                            if len(text_preview) + preview_bytes <= 4 * 1024 * 1024:
+                                response_previews[preview_key] = {"kind": "text", "text": text_preview,
+                                                                  "truncated": len(prefix) > 16_384 or response["body_size"] > 16_384}
+                                preview_bytes += len(text_preview)
+                        except (OSError, EOFError):
+                            pass
             traffic_root = storage.DATA_DIR / "artifacts" / scan["id"] / "traffic"
             replay_har = storage.DATA_DIR / "artifacts" / scan["id"] / "traffic.har.zip"
             if replay_har.is_file():
@@ -1052,7 +1087,9 @@ class AppHandler(BaseHTTPRequestHandler):
                     hashes[name] = hashlib.sha256(raw_manifest).hexdigest()
             metadata = {key: value for key, value in scan.items() if key not in
                         {"dom_text", "raw_html_path", "dom_path", "screenshot_path", "viewport_path", "certificate_chain_path", "favicon_path"}}
-            archive.writestr("scan.json", json.dumps(metadata, indent=2))
+            metadata_data = json.dumps(metadata, indent=2).encode()
+            archive.writestr("scan.json", metadata_data)
+            hashes["scan.json"] = hashlib.sha256(metadata_data).hexdigest()
             response_groups = {kind: [item for item in scan["responses"] if item["file_group"] == kind]
                                for kind in ("document", "script", "stylesheet", "image", "font", "media", "data", "other")}
             response_data = json.dumps({kind: items for kind, items in response_groups.items() if items}, indent=2).encode()
@@ -1068,6 +1105,10 @@ class AppHandler(BaseHTTPRequestHandler):
                 urlscan_data = json.dumps(urlscan_records, indent=2).encode()
                 archive.writestr("urlscan-results.json", urlscan_data)
                 hashes["urlscan-results.json"] = hashlib.sha256(urlscan_data).hexdigest()
+            report_html = report_export.render_report(scan, response_headers, urlscan_records,
+                                                      report_images, response_previews, list(hashes))
+            archive.writestr("report.html", report_html)
+            hashes["report.html"] = hashlib.sha256(report_html).hexdigest()
             archive.writestr("manifest.json", json.dumps({"sha256": hashes}, indent=2))
         length = output.tell()
         output.seek(0)

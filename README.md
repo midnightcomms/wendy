@@ -33,10 +33,26 @@ see [External lookups](#external-lookups).
 5. Open a completed scan from **Scan History**. The report links its summary
    to the captured page, files, technologies, security observations, DNS,
    registration, and traffic records. Search across reports from the top bar.
+   To keep a portable copy, download **Report archive**, extract the ZIP, and
+   open `report.html`.
 
-The first build installs Chromium, Zeek, Suricata, Tor, YARA-X, and the pinned
-Nextron rule snapshot, so it requires network access and can take time.
+The first build installs Chromium, Zeek, Suricata from official Debian
+backports, Tor, YARA-X, and the pinned Nextron rule snapshot, so it requires
+network access and can take time.
 Subsequent starts use the built image.
+
+### Release 0.0.2
+
+- **Offline reports:** The Report archive includes a searchable, interactive
+  `report.html` with screenshots, HTTP transactions, saved file links, and the
+  report's captured findings. It uses cached evidence and makes no live
+  requests. `manifest.json` records SHA-256 hashes for exported files.
+- **More reliable capture:** Wendy reads the main page from its retained HTTP
+  response, bounds browser capture time, and avoids waiting on third-party
+  frames while inspecting the page surface.
+- **Smaller runtime image:** Wendy uses Zeek's runtime package and a current
+  Suricata 8 package, removes build-only tools, and includes an image health
+  check. The offline replay worker remains network-isolated.
 
 ### Useful commands
 
@@ -101,12 +117,13 @@ keys.
 
 ### Security scan status
 
-The initial source review found no known vulnerabilities in the pinned Python
-requirements with `pip-audit`, and Bandit reported no high-severity findings.
-The remaining medium warnings concerned fixed private temporary paths,
-container binding, and parameterized SQL construction and were reviewed.
-The full 202-test suite passed on the final image. These
-checks do not establish that Wendy or every included package is free of flaws.
+The current 207-test suite passed. `pip-audit` found no known vulnerabilities
+in the pinned Python requirements; Bandit reported no high-severity code
+findings. Secret scans found only synthetic test tokens and bundled detection
+rule strings. The container vulnerability scan still reports Debian package
+findings. [SECURITY_AUDIT.md](SECURITY_AUDIT.md) records the checks, image
+changes, and remaining issues. These checks do not establish that Wendy or
+every included package is free of flaws.
 
 ## Workflow
 
@@ -124,6 +141,13 @@ and produces a site SBOM with evidence and confidence. Security findings and
 the attention score are triage aids, not proof of exploitation or a safety
 certificate. [FEATURES.md](FEATURES.md) documents the report fields, search
 pivots, limits, and interpretation details.
+
+The **Report archive** ZIP includes `report.html` at its root. Extract the ZIP
+and open that file to browse the saved report offline, including screenshots,
+response headers, files, technologies, security findings, and cached lookups.
+Saved response files remain alongside the page for individual downloads. The
+offline page makes no network requests and renders captured text inertly.
+`manifest.json` lists SHA-256 hashes for the report and exported evidence.
 
 ### External lookups
 
