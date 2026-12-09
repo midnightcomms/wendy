@@ -7,6 +7,9 @@ const headers = archive.response_headers || [];
 const previews = archive.response_previews || {};
 const images = archive.images || {};
 const availableFiles = new Set(archive.available_files || []);
+const cveSignals = (scan.dast?.findings || []).filter(item =>
+  /^CVE-\d{4}-\d{4,}$/i.test(String(item.cve_id || "")) &&
+  item.assessment === "potential_exposure");
 const byResponse = new Map();
 for (const field of headers) {
   const index = Number(field.response_index);
@@ -118,6 +121,7 @@ function imageButton(source, title, className = "hero-shot") {
 }
 function responseDetail(item) {
   const details = element("details");
+  details.id = `response-${item.response_index}`;
   details.append(element("summary", "", item.response_url || item.url || "Response"));
   const content = element("div", "detail-body");
   const index = Number(item.response_index);
@@ -130,17 +134,88 @@ function responseDetail(item) {
   }
   const download = safeArchiveLink("↓ Download saved response", item.archive_path);
   if (download) content.append(download);
-  content.append(jsonDetails("Response metadata", item), jsonDetails("Response headers", byResponse.get(index) || []));
+  const headerDetails = jsonDetails("Response headers", byResponse.get(index) || []);
+  headerDetails.classList.add("response-headers-detail");
+  content.append(jsonDetails("Response metadata", item), headerDetails);
   details.append(content);
   return details;
+}
+
+function highlightCapturedText(preview, marker) {
+  if (!preview || !marker) return;
+  const text = preview.textContent;
+  const start = text.toLowerCase().indexOf(String(marker).toLowerCase());
+  if (start < 0) return;
+  const match = element("mark", "", text.slice(start, start + marker.length));
+  preview.replaceChildren(document.createTextNode(text.slice(0, start)), match,
+    document.createTextNode(text.slice(start + marker.length)));
+  match.scrollIntoView({block: "center"});
+}
+
+function openCapturedEvidence(reference) {
+  const index = Number(reference.response_index);
+  if (!Number.isSafeInteger(index) || !responses.some(item => item.response_index === index)) return;
+  showSection("http");
+  const detail = document.getElementById(`response-${index}`);
+  if (!detail) return;
+  detail.open = true;
+  detail.scrollIntoView({block: "start"});
+  if (reference.kind === "header") {
+    const headerDetails = detail.querySelector(".response-headers-detail");
+    if (headerDetails) {
+      headerDetails.open = true;
+      highlightCapturedText(headerDetails.querySelector("pre"), reference.field);
+    }
+  } else if (reference.kind === "body") {
+    highlightCapturedText(detail.querySelector(".text-preview"), reference.marker);
+  }
+}
+
+function capturedEvidenceLinks(finding) {
+  const refs = Array.isArray(finding.evidence_refs) ? finding.evidence_refs : [];
+  const fallback = refs.length ? refs : [{label: "Captured response", response_index: finding.response_index}];
+  const list = element("div", "evidence-links");
+  for (const ref of fallback) {
+    const index = Number(ref.response_index);
+    if (!Number.isSafeInteger(index) || !responses.some(item => item.response_index === index)) continue;
+    const action = element("button", "action evidence-link", `${ref.label || "Captured response"} · response #${index} →`);
+    action.type = "button";
+    action.addEventListener("click", () => openCapturedEvidence(ref));
+    list.append(action);
+  }
+  return list;
 }
 function sectionData(title, data) {
   panel.append(element("h3", "section-heading", title));
   panel.append(data === null || data === undefined || (Array.isArray(data) && !data.length) ? empty("No data captured.") : jsonDetails("View complete " + title.toLowerCase(), data));
 }
 
+function potentialCveNotice(summary = false) {
+  if (!cveSignals.length) return null;
+  const notice = element("section", "cve-notice filter-row");
+  notice.append(element("strong", "cve-notice-label",
+    cveSignals.length === 1 ? "Potential CVE exposure" : `${cveSignals.length} potential CVE exposures`));
+  for (const finding of cveSignals) {
+    notice.append(element("h3", "", finding.title || finding.cve_id));
+    notice.append(element("p", "", `Patch status: ${finding.patch_status || "unknown"}. This is an observed stack signal, not a confirmed vulnerability.`));
+    if (!summary) notice.append(facts([
+      ["CVE", finding.cve_id], ["Observed evidence", finding.evidence]
+    ]));
+    if (!summary) notice.append(capturedEvidenceLinks(finding));
+  }
+  if (summary) {
+    const action = element("button", "action", "Review security evidence →");
+    action.type = "button";
+    action.addEventListener("click", () => showSection("security"));
+    notice.append(action);
+  }
+  return notice;
+}
+
 function renderSummary() {
   heading("Summary", "Page identity, observed delivery, and captured evidence.");
+  const cveNotice = potentialCveNotice(true);
+  if (cveNotice) panel.append(cveNotice);
   const grid = element("div", "section-grid");
   grid.append(card("Page information", facts([
     ["Target", scan.target], ["Final URL", scan.final_url], ["HTTP status", scan.status_code],
@@ -156,7 +231,8 @@ function renderSummary() {
     element("p", "", (risk.findings || []).length + " scored findings"))));
   const evidence = card("Evidence", facts([
     ["HTTP responses", responses.length], ["Saved bodies", responses.filter(item => item.body_available).length],
-    ["Technologies", (scan.components || []).length], ["Advisories", (scan.vulnerabilities || []).length],
+    ["Technologies", (scan.components || []).length],
+    ["Potential CVE signals", cveSignals.length], ["Versioned advisories", (scan.vulnerabilities || []).length],
     ["Connected IPs", new Set((scan.connections || []).map(item => item.ip).filter(Boolean)).size],
     ["DNS snapshots", (scan.dns_records || []).length]
   ]));
@@ -228,6 +304,9 @@ function renderTechnologies() {
 
 function renderSecurity() {
   heading("Security", "Captured findings and lookups at the time this archive was exported.");
+  const cveNotice = potentialCveNotice();
+  if (cveNotice) panel.append(cveNotice);
+  panel.append(element("h3", "section-heading", "Version-matched advisories"));
   panel.append(table(["Advisory", "Severity", "Match", "Component", "Summary"], scan.vulnerabilities || [], item => [
     item.cve_id || item.vuln_id, item.severity, item.match_status, item.component_name || item.component_index,
     item.summary
@@ -359,7 +438,7 @@ const metrics = [
   [responses.length, "HTTP responses", "http"],
   [responses.filter(item => item.body_available).length, "Saved files", "files"],
   [(scan.components || []).length, "Technologies", "technologies"],
-  [(scan.vulnerabilities || []).length, "Advisories", "security"],
+  [(scan.vulnerabilities || []).length, "Versioned advisories", "security"],
   [new Set((scan.connections || []).map(item => item.ip).filter(Boolean)).size, "Connected IPs", "infrastructure"],
   [scan.risk?.score ?? "—", "Attention score", "security"]
 ];

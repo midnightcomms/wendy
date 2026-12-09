@@ -1136,11 +1136,22 @@ function httpReport(panel,s){
                   preview.replaceChildren(document.createTextNode((data.before_truncated?'… ':'')+data.before),hit,
                     document.createTextNode(data.after+(data.after_truncated?' …':'')));
                   hit.scrollIntoView({block:'center'});
+                }else if(target?.body_marker){
+                  const text=data.text+(data.truncated?'\n… preview truncated; download for the full body':'');
+                  const marker=String(target.body_marker);
+                  const start=text.toLowerCase().indexOf(marker.toLowerCase());
+                  if(start<0)preview.textContent=text;
+                  else{
+                    const hit=node('mark',text.slice(start,start+marker.length),'api-key-hit');
+                    preview.replaceChildren(document.createTextNode(text.slice(0,start)),hit,
+                      document.createTextNode(text.slice(start+marker.length)));
+                    hit.scrollIntoView({block:'center'});
+                  }
                 }else preview.textContent=data.text+(data.truncated?'\n… preview truncated; download for the full body':'');
               }catch(e){preview.textContent=e.message}
             },'action');
             actions.append(previewButton);
-            if(target?.body_focus)queueMicrotask(()=>previewButton.click());
+            if(target?.body_focus||target?.auto_preview)queueMicrotask(()=>previewButton.click());
           }
           body.append(actions);
         }else body.append(node('p','This response body was not saved. Rescan the site to retain it.','muted'));
@@ -2259,8 +2270,26 @@ function dastReport(panel,s){
       title.append(node('strong',finding.response_url||'Site page'),node('span',finding.basis==='observed_live'?'Observed live':finding.basis==='reproduced_offline'?'Reproduced offline':'Potential offline','tag'),node('span',`${finding.confidence||'unknown'} confidence`,'muted'));
       hit.append(title);
       const grid=node('dl','','data-grid');
-      for(const [label,value] of [['Evidence',finding.evidence],['Source',finding.source],['Response',finding.response_index===null||finding.response_index===undefined?'—':`#${finding.response_index}`]])if(value!==null&&value!==undefined)grid.append(node('dt',label),node('dd',value));
+      for(const [label,value] of [['Evidence',finding.evidence],['Patch status',finding.patch_status],['Source',finding.source],['Response',finding.response_index===null||finding.response_index===undefined?'—':`#${finding.response_index}`]])if(value!==null&&value!==undefined)grid.append(node('dt',label),node('dd',value));
       hit.append(grid);
+      const references=Array.isArray(finding.evidence_refs)&&finding.evidence_refs.length?finding.evidence_refs:
+        finding.response_index===null||finding.response_index===undefined?[]:[{label:'Captured response',response_index:finding.response_index}];
+      if(references.length){
+        const evidence=node('div','','dast-evidence-links');
+        for(const reference of references){
+          const index=Number(reference.response_index);
+          if(!Number.isSafeInteger(index)||!(s.responses||[]).some(item=>item.response_index===index))continue;
+          evidence.append(button(`${reference.label||'Captured response'} · #${index} →`,()=>{
+            state.sourceResponseIndex=index;
+            state.sourceResponseTarget={response_index:index,
+              header_field:reference.kind==='header'?reference.field:null,
+              body_marker:reference.kind==='body'?reference.marker:null,
+              auto_preview:reference.kind==='body'};
+            setReportTab('http','.transaction-select');
+          },'text-action'));
+        }
+        if(evidence.childElementCount)hit.append(evidence);
+      }
       if(finding.stack){const stack=node('details','','dast-stack');stack.append(node('summary','Browser stack'),node('pre',finding.stack,'code'));hit.append(stack)}
       body.append(hit);
     }

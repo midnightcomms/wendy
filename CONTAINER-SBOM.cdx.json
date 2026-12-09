@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
-  "serialNumber": "urn:uuid:512056bc-d15f-4ed2-9429-a4920eefe369",
+  "serialNumber": "urn:uuid:5300fe21-5b81-4491-9020-5e561b20759e",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-03T04:18:12+00:00",
+    "timestamp": "2026-12-09T16:14:34+00:00",
     "tools": {
       "components": [
         {
@@ -20,13 +20,13 @@
       ]
     },
     "component": {
-      "bom-ref": "a1da7e16-abe1-4cc4-99b3-76c889148c4d",
+      "bom-ref": "14d1b396-b308-43e7-9541-5d05c53cda48",
       "type": "container",
       "name": "wendy-wendy:latest",
       "properties": [
         {
           "name": "aquasecurity:trivy:DiffID",
-          "value": "sha256:22d91ce8b7c171216614d478d3c933bab3b07022aa3463b9200e20a861c93d51"
+          "value": "sha256:19259ede655efb40b6477a64ed5d9fd059df3c8f7beed2c1165ecee1fa133d1f"
         },
         {
           "name": "aquasecurity:trivy:DiffID",
@@ -38,7 +38,7 @@
         },
         {
           "name": "aquasecurity:trivy:DiffID",
-          "value": "sha256:847c0b2a077471b0d4d597f39f51a545b354f6754872693a3b58b7ceb3b6b484"
+          "value": "sha256:9341c56ec8d8a4f7a1239470f2049a9fe6be5db03b401206684928a4e7211b64"
         },
         {
           "name": "aquasecurity:trivy:DiffID",
@@ -62,7 +62,7 @@
         },
         {
           "name": "aquasecurity:trivy:ImageID",
-          "value": "sha256:338f9df7e82432a481d0ee28dc3ea53b0a81d3417a7e5536df65294ea3a7f173"
+          "value": "sha256:f02dd7dadd5c69e5a480691f47d523a48e224b5447ca580d8defc7e4dd617883"
         },
         {
           "name": "aquasecurity:trivy:Labels:com.docker.compose.project",
@@ -74,7 +74,7 @@
         },
         {
           "name": "aquasecurity:trivy:Labels:com.docker.compose.version",
-          "value": "5.7.0"
+          "value": "5.8.1"
         },
         {
           "name": "aquasecurity:trivy:Reference",
@@ -90,14 +90,14 @@
         },
         {
           "name": "aquasecurity:trivy:Size",
-          "value": "1590526464"
+          "value": "1591037440"
         }
       ]
     },
     "properties": [
       {
         "name": "wendy:source-image-id",
-        "value": "sha256:d20fc14b20ef17f1a55e4191a41bbb4a94e7e3d8b15ab3bcfcd5e85d1e4da073"
+        "value": "sha256:9412fd222eefc85c3e94c9a11060aa9398091622ce09beecf3085bf15abd58bf"
       },
       {
         "name": "wendy:platform",
@@ -111,7 +111,7 @@
   },
   "components": [
     {
-      "bom-ref": "d1a77726-9041-416d-8a9c-4dbec56203cf",
+      "bom-ref": "6662bce4-c01f-421c-a1c7-2b77a46f1e71",
       "type": "operating-system",
       "name": "debian",
       "version": "13.8",
@@ -17317,9 +17317,9 @@
   ],
   "dependencies": [
     {
-      "ref": "a1da7e16-abe1-4cc4-99b3-76c889148c4d",
+      "ref": "14d1b396-b308-43e7-9541-5d05c53cda48",
       "dependsOn": [
-        "d1a77726-9041-416d-8a9c-4dbec56203cf",
+        "6662bce4-c01f-421c-a1c7-2b77a46f1e71",
         "pkg:npm/playwright-core@1.64.0-beta-1791568591000",
         "pkg:pypi/cffi@2.1.1",
         "pkg:pypi/cryptography@50.0.2",
@@ -17345,7 +17345,7 @@
       ]
     },
     {
-      "ref": "d1a77726-9041-416d-8a9c-4dbec56203cf",
+      "ref": "6662bce4-c01f-421c-a1c7-2b77a46f1e71",
       "dependsOn": [
         "pkg:deb/debian/apt@3.0.4?arch=amd64&distro=debian-13.8",
         "pkg:deb/debian/bash@5.2.37-2%2Bb10?arch=amd64&distro=debian-13.8",

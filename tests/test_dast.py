@@ -9,13 +9,119 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.request import urlopen
 
-from wendy.dast import MAX_FINDINGS, _SINK_HOOK, combine_findings, offline_replay, passive_findings
+from wendy.dast import VERSION, MAX_FINDINGS, _SINK_HOOK, analyze, combine_findings, offline_replay, passive_findings
 from wendy import artifact_store, auth_store
 from wendy.network import RestrictedProxy, UnsafeDestination
 
 
 class DastTests(unittest.TestCase):
+    def test_local_iis_fixture_scan_reports_potential_exposure(self):
+        class IISFixture(BaseHTTPRequestHandler):
+            server_version = "Microsoft-IIS/10.0"
+            sys_version = ""
+
+            def do_GET(self):
+                body = (b'<html><form><input type="hidden" name="__VIEWSTATE" value="fixture-secret">'
+                        b'<script src="/WebResource.axd?d=fixture-secret"></script></form></html>')
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), IISFixture)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/"
+            with urlopen(url, timeout=3) as reply:
+                body = reply.read()
+                headers = [{"name": name, "value": value} for name, value in reply.headers.items()]
+                status = reply.status
+            with tempfile.TemporaryDirectory() as directory:
+                body_path = Path(directory) / "response.gz"
+                with gzip.open(body_path, "wb") as saved:
+                    saved.write(body)
+                response = {"response_index": 0, "url": url, "is_main": True,
+                            "resource_type": "document", "status_code": status,
+                            "body_path": str(body_path), "headers": headers}
+                report = analyze([response], url, Path(directory) / "missing.har.zip", defer_replay=True)
+                self.assertEqual(report["coverage"]["observed_responses"], 1)
+                findings = report["findings"]
+                matching = [item for item in findings if item.get("cve_id") == "CVE-2026-142748"]
+                self.assertEqual(len(matching), 1)
+                self.assertEqual(matching[0]["assessment"], "potential_exposure")
+                self.assertEqual(matching[0]["patch_status"], "unknown")
+                self.assertEqual(matching[0]["basis"], "observed_live")
+                self.assertIn("Web Forms field __VIEWSTATE", matching[0]["evidence"])
+                self.assertIn("WebResource.axd", matching[0]["evidence"])
+                self.assertNotIn("fixture-secret", matching[0]["evidence"])
+                refs = matching[0]["evidence_refs"]
+                self.assertTrue(any(item["kind"] == "header" and item["field"] == "server"
+                                    and item["response_index"] == 0 for item in refs))
+                self.assertTrue(any(item["kind"] == "body" and item["marker"] == "__VIEWSTATE"
+                                    and item["response_index"] == 0 for item in refs))
+                self.assertTrue(all("fixture-secret" not in json.dumps(item) for item in refs))
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=3)
+
+    def test_nemesiis_requires_iis_and_classic_aspnet_on_same_host(self):
+        base = {"response_index": 0, "url": "https://example.test/", "status_code": 200}
+        def response(server, aspnet="", url="https://example.test/"):
+            return {**base, "url": url, "headers": [
+                {"name": "Server", "value": server},
+                {"name": "X-Powered-By", "value": aspnet}]}
+        samples = [
+            [response("Microsoft-IIS/10.0", "ASP.NET Core")],
+            [response("nginx", "ASP.NET")],
+            [response("Microsoft-IIS/10.0"), response("nginx", "ASP.NET", "https://other.test/")],
+        ]
+        for sample in samples:
+            with self.subTest(sample=sample):
+                self.assertFalse(any(item["rule"] == "nemesiis-potential-exposure"
+                                     for item in passive_findings(sample, base["url"])))
+        self.assertTrue(any(item["rule"] == "nemesiis-potential-exposure"
+                            for item in passive_findings([response("Microsoft-IIS/10.0", "ASP.NET")],
+                                                         base["url"])))
+
+    def test_nemesiis_detects_first_party_classic_resource_path(self):
+        root = {"response_index": 0, "url": "https://example.test/", "status_code": 200,
+                "headers": [{"name": "Server", "value": "Microsoft-IIS/10.0"}]}
+        axd = {"response_index": 1, "url": "https://example.test/ScriptResource.axd?d=secret",
+               "status_code": 200, "headers": []}
+        result = passive_findings([root, axd], root["url"])
+        match = next(item for item in result if item["rule"] == "nemesiis-potential-exposure")
+        self.assertIn("ScriptResource.axd response", match["evidence"])
+        self.assertNotIn("secret", match["evidence"])
+        self.assertTrue(any(item["kind"] == "url" and item["response_index"] == 1
+                            and item["response_url"] == "https://example.test/ScriptResource.axd"
+                            for item in match["evidence_refs"]))
+
+    def test_nemesiis_webpages_header_and_webforms_route_reference(self):
+        response = {"response_index": 4, "url": "https://example.test/", "status_code": 200,
+                    "headers": [{"name": "Server", "value": "Microsoft-IIS/10.0"},
+                                {"name": "X-AspNetWebPages-Version", "value": "3.2.6"}]}
+        match = next(item for item in passive_findings([response], response["url"])
+                     if item["rule"] == "nemesiis-potential-exposure")
+        self.assertTrue(any(item["field"] == "x-aspnetwebpages-version"
+                            for item in match["evidence_refs"]))
+        with tempfile.TemporaryDirectory() as directory:
+            body_path = Path(directory) / "page.gz"
+            with gzip.open(body_path, "wb") as body:
+                body.write(b'<form action="/Login.aspx"></form>')
+            only_route = {**response, "body_path": str(body_path),
+                          "headers": [{"name": "Server", "value": "Microsoft-IIS/10.0"},
+                                      {"name": "Content-Type", "value": "text/html"}]}
+            self.assertFalse(any(item["rule"] == "nemesiis-potential-exposure"
+                                 for item in passive_findings([only_route], response["url"])))
+
     def test_passive_checks_use_captured_response_only(self):
         with tempfile.TemporaryDirectory() as directory:
             body_path = Path(directory) / "page.gz"
@@ -126,6 +232,40 @@ class DastTests(unittest.TestCase):
             proxy.connect_target("example.test", 443)
 
     @unittest.skipUnless(importlib.util.find_spec("tree_sitter"), "Storage dependencies are installed in Docker")
+    def test_nemesiis_archived_report_and_cve_search(self):
+        from wendy import storage
+
+        with tempfile.TemporaryDirectory() as directory:
+            old_dir, old_db = storage.DATA_DIR, storage.DB_PATH
+            storage.DATA_DIR = Path(directory)
+            storage.DB_PATH = storage.DATA_DIR / "scans.sqlite3"
+            try:
+                storage.init_db()
+                scan_id = storage.queue_scan("https://iis.example.test/", "iis.example.test")
+                storage.replace_response_headers(scan_id, [{
+                    "url": "https://iis.example.test/", "status_code": 200,
+                    "resource_type": "document", "is_main": True,
+                    "headers": [{"name": "Server", "value": "Microsoft-IIS/10.0"},
+                                {"name": "X-AspNet-Version", "value": "4.0.30319"},
+                                {"name": "Content-Type", "value": "text/html"}],
+                }])
+                storage.finish_scan(scan_id, final_url="https://iis.example.test/", dast_json={
+                    "version": 3, "status": "completed", "findings": [],
+                    "replay": {"status": "unavailable", "findings": []}})
+                report = storage.get_scan(scan_id)["dast"]
+                matches = [item for item in report["findings"]
+                           if item.get("cve_id") == "CVE-2026-142748"]
+                self.assertEqual(len(matches), 1)
+                self.assertEqual(matches[0]["patch_status"], "unknown")
+                self.assertEqual(storage.list_scans("cve:CVE-2026-142748")[0]["id"], scan_id)
+                self.assertEqual(storage.list_scans("dast:nemesiis")[0]["id"], scan_id)
+                self.assertEqual(storage.get_scan(scan_id)["risk"]["sections"][1]["points"], 10)
+                self.assertEqual(storage.list_scans()[0]["risk_score"],
+                                 storage.get_scan(scan_id)["risk"]["score"])
+            finally:
+                storage.DATA_DIR, storage.DB_PATH = old_dir, old_db
+
+    @unittest.skipUnless(importlib.util.find_spec("tree_sitter"), "Storage dependencies are installed in Docker")
     def test_archived_scan_rechecks_saved_responses_and_keeps_replay(self):
         from wendy import storage
 
@@ -149,7 +289,7 @@ class DastTests(unittest.TestCase):
                     "findings": [replay_finding],
                     "replay": {"status": "completed", "findings": [replay_finding]}})
                 report = storage.get_scan(scan_id)["dast"]
-                self.assertEqual(report["version"], 3)
+                self.assertEqual(report["version"], VERSION)
                 self.assertEqual(report["replay"]["status"], "completed")
                 self.assertEqual({item["rule"] for item in report["findings"]},
                                  {"x-content-type-options-missing", "clickjacking-protection-missing",
@@ -182,7 +322,7 @@ class DastTests(unittest.TestCase):
                     "rule": "offline-dom-injection", "title": "Injected content", "severity": "high",
                     "confidence": "high", "basis": "reproduced_offline", "evidence": "Local proof"}]})
                 report = storage.get_scan(scan_id)["dast"]
-                self.assertEqual(report["version"], 3)
+                self.assertEqual(report["version"], VERSION)
                 self.assertEqual(report["status"], "completed")
                 self.assertEqual(report["findings"][0]["title"], "Injected content")
                 self.assertEqual(storage.list_scans("dast:Injected")[0]["id"], scan_id)

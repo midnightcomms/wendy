@@ -111,6 +111,7 @@ html[data-theme="dark"] .ip-map-control{background:#244253}
 html[data-theme="dark"] .ip-map-control:hover:not(:disabled){background:#31566a}
 html[data-theme="dark"] :is(.ip-map-attribution,.ip-map-tile-status){background:#183442;color:#c8e7e0}
 html[data-theme="dark"] :is(.technology-signals h4,.dast-coverage,.dast-rule>summary,.dast-hit-title strong,.api-key-location code){color:#d7e9ee}
+html[data-theme="dark"] .dast-evidence-links .text-action{background:#203b3b;border-color:#4c857d;color:#b8ebdf}
 html[data-theme="dark"] .dast-guidance a{color:#83ddd0}
 html[data-theme="dark"] .dast-owasp{background:#194b44;color:#b5f0df}
 html[data-theme="dark"] :is(.definition-list,.definition-list .muted,.definition-list .mono,.definition-summary code,.definition-value strong,.definition-value pre){color:#e0edf3}

@@ -876,7 +876,9 @@ def _index_scan_metadata(conn: sqlite3.Connection, scan_id: str) -> None:
         entries.append(("site", f"lookup_error {value}"))
     for finding in json.loads(row["dast_json"]).get("findings", []):
         entries.append(("dast", " ".join(str(finding.get(key) or "") for key in
-                                      ("rule", "title", "severity", "confidence", "basis", "evidence", "response_url"))))
+                                      ("rule", "title", "severity", "confidence", "basis", "evidence", "response_url", "cve_id", "assessment", "patch_status"))))
+        if finding.get("cve_id"):
+            entries.append(("cve", str(finding["cve_id"])))
         guidance = finding.get("owasp") or {}
         if guidance:
             entries.append(("owasp", " ".join(str(guidance.get(key) or "") for key in
@@ -2630,6 +2632,9 @@ def list_scans(query: str = "", limit: int = 100, offset: int = 0) -> list[dict[
     projection = """SELECT s.id, s.target, s.host, s.user_agent_profile, s.user_agent, s.network_mode, s.referrer_url, s.status, s.created_at, s.finished_at,
         s.status_code, s.target_attempts, s.error, s.favicon_sha256, s.favicon_md5, s.favicon_shodan,
         s.site_fingerprint, s.final_url, s.headers, s.tls_json, s.serving_json, s.hosting_json, s.traffic_json,
+        EXISTS(SELECT 1 FROM json_each(s.dast_json, '$.findings') AS finding
+            WHERE json_extract(finding.value, '$.rule')='nemesiis-potential-exposure'
+              AND json_extract(finding.value, '$.assessment')='potential_exposure') AS nemesiis_signal,
         json_extract(s.bulk_json, '$.status') AS bulk_status,
         json_extract(s.bulk_json, '$.yara.status') AS yara_status,
         s.tranco_rank, s.tranco_domain, s.tranco_list_id, s.tranco_list_date, s.tranco_refreshed_at,
@@ -2655,6 +2660,7 @@ def list_scans(query: str = "", limit: int = 100, offset: int = 0) -> list[dict[
         item["headers"] = json.loads(item["headers"])
         item["tls"] = json.loads(item.pop("tls_json"))
         risk = score_scan(item, findings_by_scan[item["id"]])
+        item.pop("nemesiis_signal", None)
         item["risk_score"] = risk["score"] if risk else None
         item["risk_level"] = risk["level"] if risk else None
         item["risk_label"] = risk["label"] if risk else None

@@ -8,9 +8,10 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
 
-VERSION = "wr2"
+VERSION = "wr3"
 ADVISORY_WEIGHTS = {"CRITICAL": 18, "HIGH": 12, "MEDIUM": 7, "LOW": 3}
 ADVISORY_CAP = 60
+NEMESIIS_POINTS = 10
 
 
 def _expired(not_after: str | None, assessed_at: str | None) -> bool:
@@ -29,7 +30,7 @@ def _expired(not_after: str | None, assessed_at: str | None) -> bool:
 
 
 def score_scan(scan: dict, vulnerabilities: list[dict]) -> dict | None:
-    """Score observed signals, while keeping uncertain matches outside the total."""
+    """Score observed signals and distinguish potential exposure from version matches."""
     if scan.get("status") != "completed":
         return None
 
@@ -50,6 +51,16 @@ def score_scan(scan: dict, vulnerabilities: list[dict]) -> dict | None:
         advisory_raw += points
         advisory_details.append(f"{identifier}: +{points} ({severity.lower()})")
     advisory_points = min(ADVISORY_CAP, advisory_raw)
+
+    dast = scan.get("dast") or scan.get("dast_json") or {}
+    nemesiis_observed = bool(scan.get("nemesiis_signal")) or (
+        isinstance(dast, dict) and any(
+            item.get("rule") == "nemesiis-potential-exposure" and
+            item.get("assessment") == "potential_exposure"
+            for item in dast.get("findings", []) if isinstance(item, dict)))
+    platform_points = NEMESIIS_POINTS if nemesiis_observed and "CVE-2026-142748" not in seen else 0
+    platform_details = (["CVE-2026-142748: +10 (IIS and classic ASP.NET observed; patch status unknown)"]
+                        if platform_points else [])
 
     tls = scan.get("tls") or {}
     tls_points = 0
@@ -100,7 +111,7 @@ def score_scan(scan: dict, vulnerabilities: list[dict]) -> dict | None:
             header_points += 3
             header_details.append("No frame protection: +3")
 
-    value = min(100, advisory_points + tls_points + transport_points + header_points)
+    value = min(100, advisory_points + platform_points + tls_points + transport_points + header_points)
     level = 0 if value < 20 else 1 if value < 40 else 2 if value < 70 else 3
     labels = ("No scored findings" if value == 0 else "Low attention", "Review", "Prioritize", "Urgent review")
     notes = [
@@ -109,6 +120,8 @@ def score_scan(scan: dict, vulnerabilities: list[dict]) -> dict | None:
     ]
     if potential_count:
         notes.append(f"{potential_count} potential advisory match(es) are shown in the report but excluded from this score.")
+    if platform_points:
+        notes.append("NemesIIS points mark an observed platform exposure, not a confirmed unpatched server.")
     lookup_errors = scan.get("lookup_errors") or []
     if lookup_errors:
         notes.append(f"{len(lookup_errors)} advisory lookup(s) failed or were incomplete; the score may omit findings.")
@@ -129,6 +142,8 @@ def score_scan(scan: dict, vulnerabilities: list[dict]) -> dict | None:
         "sections": [
             {"name": "Version-matched advisories", "points": advisory_points, "limit": ADVISORY_CAP,
              "details": advisory_details},
+            {"name": "Potential platform exposure", "points": platform_points, "limit": NEMESIIS_POINTS,
+             "details": platform_details},
             {"name": "TLS & certificate", "points": tls_points, "limit": 40,
              "details": tls_details},
             {"name": "HTTP transport", "points": transport_points, "limit": 20,
@@ -138,6 +153,7 @@ def score_scan(scan: dict, vulnerabilities: list[dict]) -> dict | None:
         ],
         "methodology": [
             "Each distinct version-matched advisory: critical +18, high +12, medium +7, low +3, unknown +5; capped at 60. Potential header matches add no points.",
+            "Observed IIS and classic ASP.NET with potential NemesIIS exposure: +10; patch status remains unknown. Do not double count a version-matched CVE-2026-142748 advisory.",
             "TLS older than 1.2: +20. Certificate verification failure or expiry: +20 total. Missing or unavailable TLS evidence adds no points.",
             "If the final page uses HTTP, add 20 points; HTTPS adds 0.",
             "For HTTPS with captured headers: no active HSTS +5, no nosniff +2. For HTML pages: no enforced CSP +5, no frame protection +3.",

@@ -1,5 +1,26 @@
 # Wendy release security review
 
+## Public commit preparation — 2026-12-09
+
+The Wendy Compose data volume was deleted and recreated. This removed saved
+reports, response artifacts, scan indexes, configured API keys, caches, and the
+previous account record. The new volume contains only a fresh setup-required
+account record and the public Tranco database. It has no scan database,
+artifact files, or API key settings file. The temporary NemesIIS example report
+and its local preview container were also removed.
+
+The tracked working tree and all reachable Git blobs were checked for private
+key blocks, common live API token formats, credential-bearing URLs, previous
+scan domains, and local user paths. No live credential or private path was
+found. The credential-bearing URLs are synthetic test cases, the literal
+password in the UI is the documented `infected` archive password, and email
+addresses in the SBOM are upstream package supplier metadata. Local report
+archives, capture files, settings, and account records are now excluded by
+both Git and Docker ignore rules.
+
+The dated review below records the earlier 0.0.2 image audit; its dependency
+findings have not been reclassified by this privacy reset.
+
 Checked 2026-12-03 UTC against the local Linux/amd64 image and source tree.
 The container SBOM and exact image SHA-256 are in
 [CONTAINER-SBOM.cdx.json](CONTAINER-SBOM.cdx.json) and

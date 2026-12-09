@@ -117,7 +117,8 @@ keys.
 
 ### Security scan status
 
-The current 207-test suite passed. `pip-audit` found no known vulnerabilities
+The 0.0.2 release passed its 207-test suite; this branch passes 213 tests
+(one skipped). `pip-audit` found no known vulnerabilities
 in the pinned Python requirements; Bandit reported no high-severity code
 findings. Secret scans found only synthetic test tokens and bundled detection
 rule strings. The container vulnerability scan still reports Debian package
@@ -141,6 +142,16 @@ and produces a site SBOM with evidence and confidence. Security findings and
 the attention score are triage aids, not proof of exploitation or a safety
 certificate. [FEATURES.md](FEATURES.md) documents the report fields, search
 pivots, limits, and interpretation details.
+
+Wendy flags a potential [NemesIIS (CVE-2026-142748)](https://www.slcyber.io/research/nemesiis)
+exposure when captured first-party responses identify Microsoft IIS and
+classic ASP.NET on the same host. It inspects response headers, saved Web Forms
+markup, and classic ASP.NET resource paths. Each signal links to its captured
+response. The finding adds 10 attention points and shows an **unknown** patch
+status. It makes no exploit request and does not confirm
+that the server is vulnerable. A default IIS page can expose none of these
+ASP.NET clues even when the affected feature is enabled. Search for a finding
+with `cve:CVE-2026-142748`.
 
 The **Report archive** ZIP includes `report.html` at its root. Extract the ZIP
 and open that file to browse the saved report offline, including screenshots,

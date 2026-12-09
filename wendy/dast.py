@@ -7,16 +7,20 @@ import re
 import uuid
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
 
 from . import artifact_store
 from .network import start_proxy
 
 
-VERSION = 3
+VERSION = 5
 MAX_HTML_BYTES = 8 * 1024 * 1024
 MAX_FINDINGS = 200
+MAX_CLASSIC_HTML_BYTES = 1024 * 1024
+MAX_CLASSIC_HTML_PAGES = 12
 SESSION_COOKIE = re.compile(r"(?:session|sessid|auth|token|sid$)", re.I)
+_CLASSIC_HANDLER_PATH = re.compile(r"\.(?:aspx|asmx|ashx)$", re.I)
+_CLASSIC_RESOURCE_PATH = re.compile(r"(?:^|/)(?:WebResource|ScriptResource)\.axd$", re.I)
 _TOP10 = {
     "A02:2025": ("Security Misconfiguration", "https://top10.owasp.org/2025/A02_2025-Security_Misconfiguration/"),
     "A03:2025": ("Software Supply Chain Failures", "https://top10.owasp.org/2025/A03_2025-Software_Supply_Chain_Failures/"),
@@ -121,6 +125,133 @@ def _finding(rule: str, title: str, severity: str, confidence: str, response: di
             "owasp": owasp_guidance(rule)}
 
 
+class _ClassicAspNetMarkup(HTMLParser):
+    """Extract Web Forms markers without copying page text or field values."""
+
+    def __init__(self, host: str, base_url: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.host = host
+        self.base_url = base_url
+        self.signals: dict[str, str] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key.lower(): value or "" for key, value in attrs}
+        if tag == "input":
+            field = (values.get("name") or values.get("id") or "").upper()
+            if field in {"__VIEWSTATE", "__EVENTVALIDATION", "__VIEWSTATEGENERATOR",
+                         "__VIEWSTATEENCRYPTED", "__EVENTTARGET", "__EVENTARGUMENT", "__PREVIOUSPAGE"}:
+                self.signals[f"Web Forms field {field}"] = field
+        resource = values.get("src") if tag in {"script", "img", "iframe"} else \
+            values.get("href") if tag in {"link", "a"} else values.get("action") if tag == "form" else ""
+        if resource:
+            try:
+                target = urlsplit(urljoin(self.base_url, resource))
+                if target.hostname == self.host:
+                    if _CLASSIC_RESOURCE_PATH.search(target.path):
+                        self.signals["WebResource.axd or ScriptResource.axd reference"] = target.path.rsplit("/", 1)[-1]
+                    elif tag in {"a", "form", "iframe"} and _CLASSIC_HANDLER_PATH.search(target.path):
+                        self.signals["classic ASP.NET route reference"] = "." + target.path.rsplit(".", 1)[-1].lower()
+            except ValueError:
+                pass
+
+
+def _nemesiis_exposure(responses: list[dict], final_url: str) -> dict | None:
+    """Identify the affected IIS/classic ASP.NET stack, without inferring patch state."""
+    try:
+        site_host = urlsplit(final_url).hostname
+    except ValueError:
+        return None
+    if not site_host:
+        return None
+    iis_response = None
+    evidence_refs: list[dict] = []
+    seen_refs: set[tuple[str, str, str]] = set()
+
+    def add_ref(label: str, response: dict, kind: str, field: str = "", marker: str = "") -> None:
+        index = response.get("response_index")
+        key = (label, kind, field)
+        if key in seen_refs:
+            return
+        seen_refs.add(key)
+        evidence_refs.append({"label": label, "response_index": index,
+                              "response_url": _safe_url(str(response.get("url") or "")),
+                              "kind": kind, "field": field, "marker": marker})
+
+    site_responses: list[tuple[dict, SplitResult]] = []
+    for response in responses:
+        try:
+            parts = urlsplit(str(response.get("url") or ""))
+            if parts.hostname != site_host:
+                continue
+        except ValueError:
+            continue
+        if not isinstance(response.get("status_code"), int) or response["status_code"] >= 400:
+            continue
+        site_responses.append((response, parts))
+        if any(re.match(r"^\s*Microsoft-IIS(?:/|\s|$)", value, re.I)
+               for value in _headers(response).get("server", [])):
+            iis_response = iis_response or response
+            add_ref("Server: Microsoft-IIS", response, "header", "server")
+    if not iis_response:
+        return None
+    classic_response = None
+    classic_signals: set[str] = set()
+
+    def add_signal(label: str, response: dict, kind: str, field: str = "", marker: str = "") -> None:
+        nonlocal classic_response
+        classic_signals.add(label)
+        classic_response = classic_response or response
+        add_ref(label, response, kind, field, marker)
+
+    pages_read = 0
+    for response, parts in site_responses:
+        headers = _headers(response)
+        if any(re.match(r"^\s*(?:[124]\.\d+(?:\.\d+)*)\s*$", value)
+               for value in headers.get("x-aspnet-version", [])):
+            add_signal("X-AspNet-Version", response, "header", "x-aspnet-version")
+        if headers.get("x-aspnetmvc-version"):
+            add_signal("X-AspNetMvc-Version", response, "header", "x-aspnetmvc-version")
+        if headers.get("x-aspnetwebpages-version"):
+            add_signal("X-AspNetWebPages-Version", response, "header", "x-aspnetwebpages-version")
+        if any(re.search(r"(?:^|,)\s*ASP\.NET\s*(?:,|$)", value, re.I)
+               for value in headers.get("x-powered-by", [])):
+            add_signal("X-Powered-By: ASP.NET", response, "header", "x-powered-by")
+        if any(_cookie_parts(value)[0].lower() == "asp.net_sessionid"
+               for value in headers.get("set-cookie", [])):
+            add_signal("ASP.NET_SessionId cookie", response, "header", "set-cookie")
+        if _CLASSIC_RESOURCE_PATH.search(parts.path):
+            add_signal("WebResource.axd or ScriptResource.axd response", response, "url")
+        if _CLASSIC_HANDLER_PATH.search(parts.path):
+            add_signal("classic ASP.NET handler path", response, "url")
+        content_type = " ".join(headers.get("content-type", [])).lower()
+        body_path = response.get("body_path")
+        if (pages_read < MAX_CLASSIC_HTML_PAGES and body_path and
+                ("text/html" in content_type or "application/xhtml+xml" in content_type or
+                 response.get("resource_type") == "document") and Path(body_path).is_file()):
+            pages_read += 1
+            try:
+                with artifact_store.open_gzip(body_path) as handle:
+                    body = handle.read(MAX_CLASSIC_HTML_BYTES)
+                markup = _ClassicAspNetMarkup(site_host, parts.geturl())
+                markup.feed(body.decode("utf-8", errors="replace"))
+                for label, marker in markup.signals.items():
+                    add_signal(label, response, "body", marker=marker)
+            except (OSError, EOFError, ValueError):
+                pass
+    if not classic_signals or classic_signals == {"classic ASP.NET route reference"}:
+        return None
+    finding = _finding(
+        "nemesiis-potential-exposure", "Potential NemesIIS exposure (CVE-2026-142748)",
+        "informational", "medium", classic_response or iis_response,
+        "Microsoft-IIS and classic ASP.NET signals observed on the same host: "
+        + ", ".join(sorted(classic_signals)) + ". Patch status is unknown.",
+        source="https://www.slcyber.io/research/nemesiis",
+    )
+    finding.update(cve_id="CVE-2026-142748", assessment="potential_exposure",
+                   patch_status="unknown", evidence_refs=evidence_refs)
+    return finding
+
+
 def combine_findings(passive: list[dict], replay: list[dict]) -> list[dict]:
     """Keep offline reproduction visible even when passive evidence reaches the cap."""
     offline = replay[:MAX_FINDINGS]
@@ -178,7 +309,8 @@ class _PageMarkup(HTMLParser):
 
 def passive_findings(responses: list[dict], final_url: str) -> list[dict]:
     """Inspect recorded bytes only; no network activity."""
-    findings: list[dict] = []
+    exposure = _nemesiis_exposure(responses, final_url)
+    findings: list[dict] = [exposure] if exposure else []
     seen: set[tuple[str, int | None, str]] = set()
     for response in responses:
         headers = _headers(response)

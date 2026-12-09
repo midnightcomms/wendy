@@ -325,19 +325,19 @@ class CoreTests(unittest.TestCase):
             {"cve_id": "CVE-2", "severity": None, "match_status": "potential header fingerprint match"},
         ]
         risk = score_scan(scan, findings)
-        self.assertEqual(risk["version"], "wr2")
+        self.assertEqual(risk["version"], "wr3")
         self.assertEqual(risk["score"], 73)
         self.assertEqual(risk["level"], 3)
-        self.assertEqual([section["points"] for section in risk["sections"]], [18, 40, 0, 15])
-        self.assertEqual(risk["sections"][2]["observed"], "Final page: HTTPS")
+        self.assertEqual([section["points"] for section in risk["sections"]], [18, 0, 40, 0, 15])
+        self.assertEqual(risk["sections"][3]["observed"], "Final page: HTTPS")
         self.assertEqual(risk["advisory_matches"], {"scored": 1, "potential": 1})
         self.assertTrue(any("If the final page uses HTTP" in rule for rule in risk["methodology"]))
         self.assertTrue(any("excluded" in note for note in risk["notes"]))
         self.assertEqual(score_scan({"status": "completed", "target": "http://example.com/"}, [])["score"], 20)
         redirected = score_scan({"status": "completed", "target": "http://example.com/",
                                  "final_url": "https://example.com/", "tls": {"tls_version": "TLSv1.3"}}, [])
-        self.assertEqual(redirected["sections"][2]["points"], 0)
-        self.assertEqual(redirected["sections"][2]["observed"], "Final page: HTTPS")
+        self.assertEqual(redirected["sections"][3]["points"], 0)
+        self.assertEqual(redirected["sections"][3]["observed"], "Final page: HTTPS")
         self.assertIsNone(score_scan({"status": "running"}, []))
         scan["headers"] = {"Content-Type": "text/html", "Strict-Transport-Security": "max-age=31536000",
                            "Content-Security-Policy": "frame-ancestors 'self'",
@@ -358,7 +358,7 @@ class CoreTests(unittest.TestCase):
                                   "match_status": "potential header fingerprint match"}])
         self.assertEqual(risk["score"], 20)
         self.assertEqual(risk["advisory_matches"], {"scored": 0, "potential": 1})
-        self.assertEqual([section["points"] for section in risk["sections"]], [0, 20, 0, 0])
+        self.assertEqual([section["points"] for section in risk["sections"]], [0, 0, 20, 0, 0])
         self.assertTrue(any("lookup" in note for note in risk["notes"]))
         self.assertTrue(any("headers were unavailable" in note for note in risk["notes"]))
         no_evidence = score_scan({"status": "completed", "target": "https://example.com/"}, [])
@@ -374,6 +374,20 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(risk["score"], 0)
         self.assertEqual(risk["advisory_matches"], {"scored": 0, "potential": 90})
         self.assertEqual(risk["sections"][0]["points"], 0)
+
+    def test_nemesiis_platform_signal_adds_triage_points_once(self):
+        finding = {"rule": "nemesiis-potential-exposure", "assessment": "potential_exposure",
+                   "cve_id": "CVE-2026-142748", "patch_status": "unknown"}
+        scan = {"status": "completed", "target": "https://example.test/",
+                "dast": {"findings": [finding]}}
+        risk = score_scan(scan, [])
+        self.assertEqual(risk["score"], 10)
+        self.assertEqual(risk["sections"][1]["points"], 10)
+        self.assertIn("patch status unknown", risk["sections"][1]["details"][0])
+        matched = [{"cve_id": "CVE-2026-142748", "severity": "CRITICAL",
+                    "match_status": "package-version match"}]
+        self.assertEqual(score_scan(scan, matched)["score"], 18)
+        self.assertEqual(score_scan(scan, matched)["sections"][1]["points"], 0)
 
     def test_site_fingerprint_is_stable_for_unchanged_structure(self):
         first = '''<html><head><title> Example Site </title><meta name="generator" content="WordPress 6.4">

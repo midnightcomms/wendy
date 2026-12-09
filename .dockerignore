@@ -4,7 +4,15 @@ __pycache__
 .git
 data
 *.db
-*.sqlite3*
+*.sqlite*
+auth.json
+settings.json
+reports
+exports
+*.har
+*.pcap
+*.pcapng
+*.zip
 local-rules
 .env
 .env.*
