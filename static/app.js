@@ -1993,6 +1993,8 @@ function performanceReport(panel,s){
   if(!entries.length){section.append(node('p','No timed HTTP entries were captured.','muted'));panel.append(section);return}
   const controls=node('div','','waterfall-controls');
   const filter=node('input');filter.type='search';filter.placeholder='Filter URL, method, protocol, or status…';filter.setAttribute('aria-label','Filter waterfall');controls.append(filter);
+  const evidenceTarget=state.sourcePerformanceTarget;
+  if(evidenceTarget){filter.value=evidenceTarget;state.sourcePerformanceTarget=null}
   const type=node('select');type.setAttribute('aria-label','Filter waterfall by resource type');
   for(const value of ['All types',...Object.keys(report.types||{}).sort()]){const option=node('option',value);option.value=value;type.append(option)}controls.append(type);section.append(controls);
   const axis=node('div','','waterfall-axis');axis.append(node('span','0 ms'),node('span',`${Math.round(span/2)} ms`),node('span',`${Math.round(span)} ms`));section.append(axis);
@@ -2017,6 +2019,7 @@ function performanceReport(panel,s){
     if(!shown)list.append(node('p','No requests match these filters.','muted'));
   };
   filter.addEventListener('input',render);type.addEventListener('change',render);render();panel.append(section);
+  if(evidenceTarget){const first=list.querySelector('details.waterfall-row');if(first)first.open=true}
 }
 function browserReport(panel,s){
   panel.append(node('h3','Browser diagnostics and request provenance','section-heading'));
@@ -2277,6 +2280,17 @@ function dastReport(panel,s){
       if(references.length){
         const evidence=node('div','','dast-evidence-links');
         for(const reference of references){
+          if(reference.kind==='performance'){
+            evidence.append(button(`${reference.label||'Captured protocol'} →`,()=>{
+              state.sourcePerformanceTarget=reference.response_url||reference.marker||'';
+              setReportTab('performance','.waterfall-section');
+            },'text-action'));
+            continue;
+          }
+          if(reference.kind==='tls'){
+            evidence.append(button(`${reference.label||'TLS ALPN'} →`,()=>setReportTab('security','.tls-grid'),'text-action'));
+            continue;
+          }
           const index=Number(reference.response_index);
           if(!Number.isSafeInteger(index)||!(s.responses||[]).some(item=>item.response_index===index))continue;
           evidence.append(button(`${reference.label||'Captured response'} · #${index} →`,()=>{

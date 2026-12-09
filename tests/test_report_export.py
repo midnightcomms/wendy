@@ -124,6 +124,58 @@ class ReportArchiveTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_iis2bleed_evidence_links_open_saved_header_protocol_and_tls(self):
+        from playwright.sync_api import sync_playwright
+
+        url = "https://iis.example.test/"
+        scan = {"id": "12345678-1234-1234-1234-123456789abc", "host": "iis.example.test",
+                "target": url, "final_url": url, "status": "completed", "status_code": 200,
+                "created_at": "2026-12-09T10:00:00Z", "network_mode": "direct",
+                "components": [], "vulnerabilities": [], "connections": [],
+                "responses": [{"response_index": 0, "response_url": url, "status_code": 200}],
+                "performance": {"status": "captured", "entries": [
+                    {"url": url, "status": 200, "protocol": "HTTP/2.0"}]},
+                "tls": {"alpn": "h2"},
+                "risk": {"score": 10, "label": "Low attention", "sections": [
+                    {"name": "Potential platform exposure", "points": 10}]},
+                "dast": {"findings": [{"rule": "iis2bleed-potential-exposure",
+                    "title": "Potential IIS2BLEED exposure (CVE-2026-145705)",
+                    "cve_id": "CVE-2026-145705", "assessment": "potential_exposure",
+                    "patch_status": "unknown", "evidence": "IIS and HTTP/2 observed",
+                    "response_index": 0, "evidence_refs": [
+                        {"kind": "header", "label": "Server: Microsoft-IIS", "response_index": 0,
+                         "field": "server"},
+                        {"kind": "performance", "label": "Captured HTTP/2.0 response",
+                         "response_url": url, "marker": "HTTP/2.0"},
+                        {"kind": "tls", "label": "TLS ALPN: h2", "field": "alpn", "marker": "h2"},
+                    ]}]}}
+        page_path = Path(self.temp.name) / "iis2bleed-report.html"
+        page_path.write_bytes(report_export.render_report(scan, [{"response_index": 0,
+            "name": "Server", "value": "Microsoft-IIS/10.0"}], [],
+            {"brand": report_export.brand_image()}, {}, []))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.goto(page_path.as_uri())
+                self.assertIn("Potential platform exposure +10", page.locator("#panel").inner_text())
+                page.get_by_role("button", name="Security", exact=True).click()
+                page.get_by_role("button", name="Captured HTTP/2.0 response →").click()
+                self.assertEqual(page.locator("#panel h2").inner_text(), "Performance")
+                self.assertEqual(page.locator("#section-traffic-statistics mark").inner_text(), url)
+                page.get_by_role("button", name="Security", exact=True).click()
+                page.get_by_role("button", name="TLS ALPN: h2 →").click()
+                self.assertEqual(page.locator("#panel h2").inner_text(), "Security")
+                self.assertEqual(page.locator("#section-tls-and-certificates mark").inner_text(), "alpn")
+                page.get_by_role("button", name="Server: Microsoft-IIS · response #0 →").click()
+                self.assertEqual(page.locator("#panel h2").inner_text(), "HTTP transactions")
+                self.assertEqual(page.locator("#response-0 .response-headers-detail mark").inner_text(), "Server")
+                self.assertEqual(errors, [])
+            finally:
+                browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()

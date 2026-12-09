@@ -8,10 +8,16 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
 
-VERSION = "wr3"
+VERSION = "wr4"
 ADVISORY_WEIGHTS = {"CRITICAL": 18, "HIGH": 12, "MEDIUM": 7, "LOW": 3}
 ADVISORY_CAP = 60
-NEMESIIS_POINTS = 10
+PLATFORM_EXPOSURE_POINTS = 10
+PLATFORM_EXPOSURES = (
+    ("nemesiis_signal", "nemesiis-potential-exposure", "CVE-2026-142748",
+     "IIS and classic ASP.NET observed"),
+    ("iis2bleed_signal", "iis2bleed-potential-exposure", "CVE-2026-145705",
+     "IIS or HTTP.sys with HTTP/2 or HTTP/3 observed"),
+)
 
 
 def _expired(not_after: str | None, assessed_at: str | None) -> bool:
@@ -53,14 +59,15 @@ def score_scan(scan: dict, vulnerabilities: list[dict]) -> dict | None:
     advisory_points = min(ADVISORY_CAP, advisory_raw)
 
     dast = scan.get("dast") or scan.get("dast_json") or {}
-    nemesiis_observed = bool(scan.get("nemesiis_signal")) or (
-        isinstance(dast, dict) and any(
-            item.get("rule") == "nemesiis-potential-exposure" and
-            item.get("assessment") == "potential_exposure"
-            for item in dast.get("findings", []) if isinstance(item, dict)))
-    platform_points = NEMESIIS_POINTS if nemesiis_observed and "CVE-2026-142748" not in seen else 0
-    platform_details = (["CVE-2026-142748: +10 (IIS and classic ASP.NET observed; patch status unknown)"]
-                        if platform_points else [])
+    dast_findings = (dast.get("findings") or []) if isinstance(dast, dict) else []
+    platform_details: list[str] = []
+    for timeline_flag, rule, cve_id, detail in PLATFORM_EXPOSURES:
+        observed = bool(scan.get(timeline_flag)) or any(
+            isinstance(item, dict) and item.get("rule") == rule and
+            item.get("assessment") == "potential_exposure" for item in dast_findings)
+        if observed and cve_id not in seen:
+            platform_details.append(f"{cve_id}: +{PLATFORM_EXPOSURE_POINTS} ({detail}; patch status unknown)")
+    platform_points = PLATFORM_EXPOSURE_POINTS * len(platform_details)
 
     tls = scan.get("tls") or {}
     tls_points = 0
@@ -121,7 +128,7 @@ def score_scan(scan: dict, vulnerabilities: list[dict]) -> dict | None:
     if potential_count:
         notes.append(f"{potential_count} potential advisory match(es) are shown in the report but excluded from this score.")
     if platform_points:
-        notes.append("NemesIIS points mark an observed platform exposure, not a confirmed unpatched server.")
+        notes.append("Platform exposure points mark observed signals, not confirmed unpatched servers.")
     lookup_errors = scan.get("lookup_errors") or []
     if lookup_errors:
         notes.append(f"{len(lookup_errors)} advisory lookup(s) failed or were incomplete; the score may omit findings.")
@@ -142,7 +149,8 @@ def score_scan(scan: dict, vulnerabilities: list[dict]) -> dict | None:
         "sections": [
             {"name": "Version-matched advisories", "points": advisory_points, "limit": ADVISORY_CAP,
              "details": advisory_details},
-            {"name": "Potential platform exposure", "points": platform_points, "limit": NEMESIIS_POINTS,
+            {"name": "Potential platform exposure", "points": platform_points,
+             "limit": PLATFORM_EXPOSURE_POINTS * len(PLATFORM_EXPOSURES),
              "details": platform_details},
             {"name": "TLS & certificate", "points": tls_points, "limit": 40,
              "details": tls_details},
@@ -154,6 +162,7 @@ def score_scan(scan: dict, vulnerabilities: list[dict]) -> dict | None:
         "methodology": [
             "Each distinct version-matched advisory: critical +18, high +12, medium +7, low +3, unknown +5; capped at 60. Potential header matches add no points.",
             "Observed IIS and classic ASP.NET with potential NemesIIS exposure: +10; patch status remains unknown. Do not double count a version-matched CVE-2026-142748 advisory.",
+            "Observed IIS or HTTP.sys with HTTP/2 or HTTP/3 and potential IIS2BLEED exposure: +10; patch status remains unknown. Do not double count a version-matched CVE-2026-145705 advisory.",
             "TLS older than 1.2: +20. Certificate verification failure or expiry: +20 total. Missing or unavailable TLS evidence adds no points.",
             "If the final page uses HTTP, add 20 points; HTTPS adds 0.",
             "For HTTPS with captured headers: no active HSTS +5, no nosniff +2. For HTML pages: no enforced CSP +5, no frame protection +3.",

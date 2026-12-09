@@ -117,7 +117,7 @@ keys.
 
 ### Security scan status
 
-The 0.0.2 release passed its 207-test suite; this branch passes 213 tests
+The 0.0.2 release passed its 207-test suite; this branch passes 218 tests
 (one skipped). `pip-audit` found no known vulnerabilities
 in the pinned Python requirements; Bandit reported no high-severity code
 findings. Secret scans found only synthetic test tokens and bundled detection
@@ -152,6 +152,15 @@ status. It makes no exploit request and does not confirm
 that the server is vulnerable. A default IIS page can expose none of these
 ASP.NET clues even when the affected feature is enabled. Search for a finding
 with `cve:CVE-2026-142748`.
+
+Wendy also flags potential [IIS2BLEED (CVE-2026-145705)](https://www.cert.europa.eu/publications/security-advisories/2026-024/)
+exposure when the same origin shows an IIS or HTTP.sys server header and
+captured HTTP/2 or HTTP/3 traffic. A negotiated TLS ALPN value can provide a
+lower-confidence signal when the HAR protocol is unavailable. The finding
+links to the server header and protocol evidence, adds 10 attention points,
+and leaves patch status **unknown**. Wendy makes no exploit request and cannot
+verify the Windows update level, internal proxy route, or `web.config` 8.3
+short-name prerequisite. Search with `cve:CVE-2026-145705`.
 
 The **Report archive** ZIP includes `report.html` at its root. Extract the ZIP
 and open that file to browse the saved report offline, including screenshots,

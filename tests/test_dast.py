@@ -122,6 +122,61 @@ class DastTests(unittest.TestCase):
             self.assertFalse(any(item["rule"] == "nemesiis-potential-exposure"
                                  for item in passive_findings([only_route], response["url"])))
 
+    def test_iis2bleed_uses_saved_http2_and_iis_evidence(self):
+        response = {"response_index": 3, "url": "https://iis.example.test/page?secret=private",
+                    "status_code": 200, "headers": [{"name": "Server", "value": "Microsoft-IIS/10.0"}]}
+        performance = {"status": "captured", "entries": [
+            {"url": "https://iis.example.test/page?secret", "status": 200, "protocol": "HTTP/2.0"}]}
+        matches = [item for item in passive_findings([response], response["url"], performance=performance)
+                   if item.get("cve_id") == "CVE-2026-145705"]
+        self.assertEqual(len(matches), 1)
+        match = matches[0]
+        self.assertEqual(match["assessment"], "potential_exposure")
+        self.assertEqual(match["patch_status"], "unknown")
+        self.assertEqual(match["confidence"], "medium")
+        self.assertEqual(match["response_url"], "https://iis.example.test/page")
+        self.assertEqual([ref["kind"] for ref in match["evidence_refs"]], ["header", "performance"])
+        self.assertEqual(match["evidence_refs"][0]["response_index"], 3)
+        self.assertEqual(match["evidence_refs"][1]["response_url"], "https://iis.example.test/page")
+        self.assertNotIn("private", json.dumps(match))
+        cleartext = {**response, "url": "http://iis.example.test/page"}
+        cleartext_performance = {"status": "captured", "entries": [
+            {"url": cleartext["url"], "status": 200, "protocol": "h2"}]}
+        self.assertTrue(any(item.get("cve_id") == "CVE-2026-145705" for item in
+                            passive_findings([cleartext], cleartext["url"],
+                                             performance=cleartext_performance)))
+
+        for altered_response, altered_performance, final_url in [
+            (response, {"status": "captured", "entries": [{"url": response["url"], "status": 200,
+                 "protocol": "HTTP/1.1"}]}, response["url"]),
+            ({**response, "headers": [{"name": "Server", "value": "nginx"}]}, performance, response["url"]),
+            (response, {"status": "captured", "entries": [{"url": "https://other.test/page", "status": 200,
+                 "protocol": "h2"}]}, response["url"]),
+            (response, {"status": "captured", "entries": [{"url": response["url"], "status": 0,
+                 "protocol": "h2"}]}, response["url"]),
+            ({**response, "url": "http://iis.example.test/"}, performance, "http://iis.example.test/"),
+        ]:
+            with self.subTest(response=altered_response, performance=altered_performance):
+                self.assertFalse(any(item.get("cve_id") == "CVE-2026-145705" for item in
+                                     passive_findings([altered_response], final_url,
+                                                      performance=altered_performance)))
+
+    def test_iis2bleed_supports_http3_and_tls_alpn_without_active_probe(self):
+        response = {"response_index": 1, "url": "https://api.example.test/", "status_code": 404,
+                    "headers": [{"name": "Server", "value": "Microsoft-HTTPAPI/2.0"}]}
+        performance = {"status": "captured", "entries": [
+            {"url": response["url"], "status": 404, "protocol": "h3"}]}
+        match = next(item for item in passive_findings([response], response["url"], performance=performance)
+                     if item.get("cve_id") == "CVE-2026-145705")
+        self.assertIn("h3 observed", match["evidence"])
+        self.assertEqual(match["evidence_refs"][1]["kind"], "performance")
+        alpn_only = next(item for item in passive_findings([response], response["url"], tls={"alpn": "h2"})
+                         if item.get("cve_id") == "CVE-2026-145705")
+        self.assertEqual(alpn_only["confidence"], "low")
+        self.assertEqual(alpn_only["evidence_refs"][1]["kind"], "tls")
+        self.assertFalse(any(item.get("cve_id") == "CVE-2026-145705" for item in
+                             passive_findings([response], response["url"], tls={"alpn": "http/1.1"})))
+
     def test_passive_checks_use_captured_response_only(self):
         with tempfile.TemporaryDirectory() as directory:
             body_path = Path(directory) / "page.gz"
@@ -262,6 +317,40 @@ class DastTests(unittest.TestCase):
                 self.assertEqual(storage.get_scan(scan_id)["risk"]["sections"][1]["points"], 10)
                 self.assertEqual(storage.list_scans()[0]["risk_score"],
                                  storage.get_scan(scan_id)["risk"]["score"])
+            finally:
+                storage.DATA_DIR, storage.DB_PATH = old_dir, old_db
+
+    @unittest.skipUnless(importlib.util.find_spec("tree_sitter"), "Storage dependencies are installed in Docker")
+    def test_iis2bleed_archived_report_and_timeline_score(self):
+        from wendy import storage
+
+        with tempfile.TemporaryDirectory() as directory:
+            old_dir, old_db = storage.DATA_DIR, storage.DB_PATH
+            storage.DATA_DIR = Path(directory)
+            storage.DB_PATH = storage.DATA_DIR / "scans.sqlite3"
+            try:
+                storage.init_db()
+                scan_id = storage.queue_scan("https://iis.example.test/", "iis.example.test")
+                storage.replace_response_headers(scan_id, [{
+                    "url": "https://iis.example.test/", "status_code": 200,
+                    "resource_type": "document", "is_main": True,
+                    "headers": [{"name": "Server", "value": "Microsoft-IIS/10.0"}],
+                }])
+                storage.finish_scan(scan_id, final_url="https://iis.example.test/",
+                                    performance_json={"version": 1, "status": "captured", "entries": [
+                                        {"url": "https://iis.example.test/", "status": 200,
+                                         "protocol": "h2"}]},
+                                    dast_json={"version": 5, "status": "completed", "findings": [],
+                                               "replay": {"status": "unavailable", "findings": []}})
+                report = storage.get_scan(scan_id)
+                matches = [item for item in report["dast"]["findings"]
+                           if item.get("cve_id") == "CVE-2026-145705"]
+                self.assertEqual(len(matches), 1)
+                self.assertEqual(matches[0]["evidence_refs"][1]["kind"], "performance")
+                self.assertEqual(report["risk"]["sections"][1]["points"], 10)
+                self.assertEqual(storage.list_scans("cve:CVE-2026-145705")[0]["id"], scan_id)
+                self.assertEqual(storage.list_scans("dast:iis2bleed")[0]["id"], scan_id)
+                self.assertEqual(storage.list_scans()[0]["risk_score"], report["risk"]["score"])
             finally:
                 storage.DATA_DIR, storage.DB_PATH = old_dir, old_db
 

@@ -7,9 +7,9 @@ These values describe one local platform, not the mutable `/data` volume.
 
 - Image reference: `wendy-wendy:latest`
 - Platform: `linux/amd64`
-- Running image ID (SHA-256): `sha256:9412fd222eefc85c3e94c9a11060aa9398091622ce09beecf3085bf15abd58bf`
-- Container SBOM SHA-256: `ee59a747b52a5f7859124de424d2b103867e4cd527f3514e1b6d70d8ff49e3f4`
-- Repository digest: `wendy-wendy@sha256:9412fd222eefc85c3e94c9a11060aa9398091622ce09beecf3085bf15abd58bf`
+- Running image ID (SHA-256): `sha256:4aa8f99530acdf2d21008ee46530182f499ec425470046db0297b719c2288cb9`
+- Container SBOM SHA-256: `daabfa07d13e5a5b03661537ed3a458ee7e5bc221f231115782e56409983cb06`
+- Repository digest: `wendy-wendy@sha256:4aa8f99530acdf2d21008ee46530182f499ec425470046db0297b719c2288cb9`
 
 ## Root filesystem layer DiffIDs (SHA-256)
 
@@ -23,5 +23,5 @@ checksums of scans, reports, or the running container's writable data.
 5. `sha256:a4e1d9228579e88ef75290aa7557281ce53e9e8af8f099f8bc4be517c3f167ad`
 6. `sha256:c4c1166b5fee7bd7c9036183d925080c81342913916f4e6bce695901b0742023`
 7. `sha256:c2d8403d8549287c3d7ed7c224982471a0d033eb52efe69dc1c7dadd2ecabf25`
-8. `sha256:9341c56ec8d8a4f7a1239470f2049a9fe6be5db03b401206684928a4e7211b64`
-9. `sha256:19259ede655efb40b6477a64ed5d9fd059df3c8f7beed2c1165ecee1fa133d1f`
+8. `sha256:5ea7384d19e6e34c6f023055ed9a349c4d890de67a98214b0989bc7112781d32`
+9. `sha256:2cb8aec20af639ec32c910ac874a8dc9057fc09bdd0a1f05b9a68869cb17af9e`

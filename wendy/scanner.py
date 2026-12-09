@@ -619,7 +619,8 @@ def capture(scan: dict, proxy: RestrictedProxy) -> None:
     storage.replace_response_headers(scan_id, observed_responses)
     dast_result = dast.analyze(observed_responses, final_url, har_path,
                                user_agent=selected_user_agent,
-                               defer_replay=os.environ.get("WENDY_REPLAY_ISOLATED") == "1")
+                               defer_replay=os.environ.get("WENDY_REPLAY_ISOLATED") == "1",
+                               performance=performance, tls=tls)
     extractions = extract_definitions(dom, final_url, observed_responses)
     response_fields = storage.all_response_headers(scan_id)
     waf = detect_waf(final_url, target, response_fields,

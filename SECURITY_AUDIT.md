@@ -6,8 +6,9 @@ The Wendy Compose data volume was deleted and recreated. This removed saved
 reports, response artifacts, scan indexes, configured API keys, caches, and the
 previous account record. The new volume contains only a fresh setup-required
 account record and the public Tranco database. It has no scan database,
-artifact files, or API key settings file. The temporary NemesIIS example report
-and its local preview container were also removed.
+artifact files, or API key settings file. The temporary NemesIIS and IIS2BLEED
+example reports, local preview containers, and the IIS2BLEED lab certificate
+key were also removed.
 
 The tracked working tree and all reachable Git blobs were checked for private
 key blocks, common live API token formats, credential-bearing URLs, previous
@@ -17,6 +18,11 @@ password in the UI is the documented `infected` archive password, and email
 addresses in the SBOM are upstream package supplier metadata. Local report
 archives, capture files, settings, and account records are now excluded by
 both Git and Docker ignore rules.
+
+The current IIS2BLEED branch passed 218 container tests (one skipped), including
+offline report evidence checks. A separate isolated HTTP/2 fixture scan also
+succeeded. The fixture was synthetic and was not included in the source tree
+or image.
 
 The dated review below records the earlier 0.0.2 image audit; its dependency
 findings have not been reclassified by this privacy reset.

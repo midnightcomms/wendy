@@ -13,7 +13,7 @@ from . import artifact_store
 from .network import start_proxy
 
 
-VERSION = 5
+VERSION = 6
 MAX_HTML_BYTES = 8 * 1024 * 1024
 MAX_FINDINGS = 200
 MAX_CLASSIC_HTML_BYTES = 1024 * 1024
@@ -21,6 +21,8 @@ MAX_CLASSIC_HTML_PAGES = 12
 SESSION_COOKIE = re.compile(r"(?:session|sessid|auth|token|sid$)", re.I)
 _CLASSIC_HANDLER_PATH = re.compile(r"\.(?:aspx|asmx|ashx)$", re.I)
 _CLASSIC_RESOURCE_PATH = re.compile(r"(?:^|/)(?:WebResource|ScriptResource)\.axd$", re.I)
+_HTTP_SYS_SERVER = re.compile(r"^\s*Microsoft-(IIS|HTTPAPI)(?:/|\s|$)", re.I)
+_H2_H3 = re.compile(r"^(?:h2|http/2(?:\.0)?|h3(?:-[A-Za-z0-9]+)?|http/3(?:\.0)?)$", re.I)
 _TOP10 = {
     "A02:2025": ("Security Misconfiguration", "https://top10.owasp.org/2025/A02_2025-Security_Misconfiguration/"),
     "A03:2025": ("Software Supply Chain Failures", "https://top10.owasp.org/2025/A03_2025-Software_Supply_Chain_Failures/"),
@@ -249,6 +251,80 @@ def _nemesiis_exposure(responses: list[dict], final_url: str) -> dict | None:
     )
     finding.update(cve_id="CVE-2026-142748", assessment="potential_exposure",
                    patch_status="unknown", evidence_refs=evidence_refs)
+    finding["response_url"] = _safe_url(str(finding.get("response_url") or ""))
+    return finding
+
+
+def _origin(value: str) -> tuple[str, str, int] | None:
+    try:
+        parts = urlsplit(value)
+        if parts.scheme not in {"http", "https"} or not parts.hostname:
+            return None
+        return parts.scheme.lower(), parts.hostname.lower(), parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return None
+
+
+def _iis2bleed_exposure(responses: list[dict], final_url: str, performance: dict | None,
+                        tls: dict | None) -> dict | None:
+    """Use captured HTTP/2 or HTTP/3 and HTTP.sys clues; never probe the flaw."""
+    final_origin = _origin(final_url)
+    if not final_origin:
+        return None
+    server_response = None
+    server_label = None
+    for response in responses:
+        if _origin(str(response.get("url") or "")) != final_origin:
+            continue
+        for value in _headers(response).get("server", []):
+            match = _HTTP_SYS_SERVER.match(value)
+            if match:
+                server_response = response
+                server_label = "Microsoft-IIS" if match.group(1).lower() == "iis" else "Microsoft-HTTPAPI"
+                break
+        if server_response:
+            break
+    if not server_response:
+        return None
+
+    protocol_ref = None
+    observed_protocol = None
+    if isinstance(performance, dict) and performance.get("status") == "captured":
+        for entry in performance.get("entries") or []:
+            if not isinstance(entry, dict) or _origin(str(entry.get("url") or "")) != final_origin:
+                continue
+            if not isinstance(entry.get("status"), int) or not 100 <= entry["status"] <= 599:
+                continue
+            protocol = str(entry.get("protocol") or "").strip()
+            if not _H2_H3.fullmatch(protocol):
+                continue
+            observed_protocol = protocol
+            protocol_ref = {"label": f"Captured {protocol} response", "kind": "performance",
+                            "response_index": None, "response_url": _safe_url(str(entry.get("url") or "")),
+                            "field": "protocol", "marker": protocol}
+            break
+    if (not observed_protocol and final_origin[0] == "https" and isinstance(tls, dict) and
+            _H2_H3.fullmatch(str(tls.get("alpn") or ""))):
+        observed_protocol = str(tls["alpn"])
+        protocol_ref = {"label": f"TLS ALPN: {observed_protocol}", "kind": "tls",
+                        "response_index": None, "response_url": _safe_url(final_url),
+                        "field": "alpn", "marker": observed_protocol}
+    if not observed_protocol:
+        return None
+
+    finding = _finding(
+        "iis2bleed-potential-exposure", "Potential IIS2BLEED exposure (CVE-2026-145705)",
+        "informational", "medium" if protocol_ref["kind"] == "performance" else "low", server_response,
+        f"{server_label} and {observed_protocol} observed on the scanned origin. "
+        "Windows patch level, HTTP.sys routing, and the web.config 8.3 prerequisite are unknown.",
+        source="https://www.cert.europa.eu/publications/security-advisories/2026-024/",
+    )
+    finding.update(cve_id="CVE-2026-145705", assessment="potential_exposure", patch_status="unknown",
+                   evidence_refs=[{"label": f"Server: {server_label}", "kind": "header",
+                                   "response_index": server_response.get("response_index"),
+                                   "response_url": _safe_url(str(server_response.get("url") or "")),
+                                   "field": "server", "marker": ""}, protocol_ref])
+    finding["response_url"] = _safe_url(str(finding.get("response_url") or ""))
     return finding
 
 
@@ -307,10 +383,14 @@ class _PageMarkup(HTMLParser):
             self._forms.pop()
 
 
-def passive_findings(responses: list[dict], final_url: str) -> list[dict]:
+def passive_findings(responses: list[dict], final_url: str, *, performance: dict | None = None,
+                     tls: dict | None = None) -> list[dict]:
     """Inspect recorded bytes only; no network activity."""
     exposure = _nemesiis_exposure(responses, final_url)
     findings: list[dict] = [exposure] if exposure else []
+    iis2bleed = _iis2bleed_exposure(responses, final_url, performance, tls)
+    if iis2bleed:
+        findings.append(iis2bleed)
     seen: set[tuple[str, int | None, str]] = set()
     for response in responses:
         headers = _headers(response)
@@ -561,8 +641,8 @@ def offline_replay(har_path: Path, final_url: str, response: dict, *, user_agent
 
 
 def analyze(responses: list[dict], final_url: str, har_path: Path, *, user_agent: str | None = None,
-            defer_replay: bool = False) -> dict:
-    passive = passive_findings(responses, final_url)
+            defer_replay: bool = False, performance: dict | None = None, tls: dict | None = None) -> dict:
+    passive = passive_findings(responses, final_url, performance=performance, tls=tls)
     main = next((item for item in responses if item.get("is_main") and item.get("url") == final_url),
                 {"url": final_url, "response_index": None})
     if defer_replay:

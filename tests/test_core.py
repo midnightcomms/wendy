@@ -325,7 +325,7 @@ class CoreTests(unittest.TestCase):
             {"cve_id": "CVE-2", "severity": None, "match_status": "potential header fingerprint match"},
         ]
         risk = score_scan(scan, findings)
-        self.assertEqual(risk["version"], "wr3")
+        self.assertEqual(risk["version"], "wr4")
         self.assertEqual(risk["score"], 73)
         self.assertEqual(risk["level"], 3)
         self.assertEqual([section["points"] for section in risk["sections"]], [18, 0, 40, 0, 15])
@@ -388,6 +388,25 @@ class CoreTests(unittest.TestCase):
                     "match_status": "package-version match"}]
         self.assertEqual(score_scan(scan, matched)["score"], 18)
         self.assertEqual(score_scan(scan, matched)["sections"][1]["points"], 0)
+
+    def test_iis2bleed_platform_signal_scores_separately_without_double_counting(self):
+        findings = [
+            {"rule": "nemesiis-potential-exposure", "assessment": "potential_exposure"},
+            {"rule": "iis2bleed-potential-exposure", "assessment": "potential_exposure"},
+        ]
+        scan = {"status": "completed", "target": "https://example.test/",
+                "dast": {"findings": findings}}
+        risk = score_scan(scan, [])
+        self.assertEqual(risk["score"], 20)
+        self.assertEqual(risk["sections"][1]["points"], 20)
+        self.assertEqual(risk["sections"][1]["limit"], 20)
+        self.assertEqual(len(risk["sections"][1]["details"]), 2)
+        matched = [{"cve_id": "CVE-2026-145705", "severity": "HIGH",
+                    "match_status": "package-version match"}]
+        risk = score_scan(scan, matched)
+        self.assertEqual(risk["sections"][0]["points"], 12)
+        self.assertEqual(risk["sections"][1]["points"], 10)
+        self.assertEqual(risk["score"], 22)
 
     def test_site_fingerprint_is_stable_for_unchanged_structure(self):
         first = '''<html><head><title> Example Site </title><meta name="generator" content="WordPress 6.4">

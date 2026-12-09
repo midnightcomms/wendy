@@ -2492,7 +2492,9 @@ def get_scan(scan_id: str) -> dict[str, Any] | None:
             if item.get("basis") != "observed_live"]
         for item in replay_findings:
             item.setdefault("owasp", owasp_guidance(item.get("rule", "")))
-        passive = passive_findings(archived, result["final_url"] or result["target"]) if archived else [
+        passive = passive_findings(archived, result["final_url"] or result["target"],
+                                   performance=json.loads(result["performance_json"]),
+                                   tls=json.loads(result["tls_json"])) if archived else [
             item for item in existing_dast.get("findings", []) if item.get("basis") == "observed_live"]
         report = {**existing_dast, "version": DAST_VERSION,
                   "status": existing_dast.get("status") or "partial",
@@ -2635,6 +2637,9 @@ def list_scans(query: str = "", limit: int = 100, offset: int = 0) -> list[dict[
         EXISTS(SELECT 1 FROM json_each(s.dast_json, '$.findings') AS finding
             WHERE json_extract(finding.value, '$.rule')='nemesiis-potential-exposure'
               AND json_extract(finding.value, '$.assessment')='potential_exposure') AS nemesiis_signal,
+        EXISTS(SELECT 1 FROM json_each(s.dast_json, '$.findings') AS finding
+            WHERE json_extract(finding.value, '$.rule')='iis2bleed-potential-exposure'
+              AND json_extract(finding.value, '$.assessment')='potential_exposure') AS iis2bleed_signal,
         json_extract(s.bulk_json, '$.status') AS bulk_status,
         json_extract(s.bulk_json, '$.yara.status') AS yara_status,
         s.tranco_rank, s.tranco_domain, s.tranco_list_id, s.tranco_list_date, s.tranco_refreshed_at,
@@ -2661,6 +2666,7 @@ def list_scans(query: str = "", limit: int = 100, offset: int = 0) -> list[dict[
         item["tls"] = json.loads(item.pop("tls_json"))
         risk = score_scan(item, findings_by_scan[item["id"]])
         item.pop("nemesiis_signal", None)
+        item.pop("iis2bleed_signal", None)
         item["risk_score"] = risk["score"] if risk else None
         item["risk_level"] = risk["level"] if risk else None
         item["risk_label"] = risk["label"] if risk else None

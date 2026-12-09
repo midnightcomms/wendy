@@ -153,6 +153,26 @@ function highlightCapturedText(preview, marker) {
 }
 
 function openCapturedEvidence(reference) {
+  if (reference.kind === "performance") {
+    showSection("performance");
+    const detail = document.getElementById("section-traffic-statistics");
+    if (detail) {
+      detail.open = true;
+      highlightCapturedText(detail.querySelector("pre"), reference.response_url || reference.marker);
+      detail.scrollIntoView({block: "start"});
+    }
+    return;
+  }
+  if (reference.kind === "tls") {
+    showSection("security");
+    const detail = document.getElementById("section-tls-and-certificates");
+    if (detail) {
+      detail.open = true;
+      highlightCapturedText(detail.querySelector("pre"), reference.field || reference.marker);
+      detail.scrollIntoView({block: "start"});
+    }
+    return;
+  }
   const index = Number(reference.response_index);
   if (!Number.isSafeInteger(index) || !responses.some(item => item.response_index === index)) return;
   showSection("http");
@@ -176,6 +196,13 @@ function capturedEvidenceLinks(finding) {
   const fallback = refs.length ? refs : [{label: "Captured response", response_index: finding.response_index}];
   const list = element("div", "evidence-links");
   for (const ref of fallback) {
+    if (ref.kind === "performance" || ref.kind === "tls") {
+      const action = element("button", "action evidence-link", `${ref.label || "Captured evidence"} →`);
+      action.type = "button";
+      action.addEventListener("click", () => openCapturedEvidence(ref));
+      list.append(action);
+      continue;
+    }
     const index = Number(ref.response_index);
     if (!Number.isSafeInteger(index) || !responses.some(item => item.response_index === index)) continue;
     const action = element("button", "action evidence-link", `${ref.label || "Captured response"} · response #${index} →`);
@@ -187,7 +214,13 @@ function capturedEvidenceLinks(finding) {
 }
 function sectionData(title, data) {
   panel.append(element("h3", "section-heading", title));
-  panel.append(data === null || data === undefined || (Array.isArray(data) && !data.length) ? empty("No data captured.") : jsonDetails("View complete " + title.toLowerCase(), data));
+  if (data === null || data === undefined || (Array.isArray(data) && !data.length)) {
+    panel.append(empty("No data captured."));
+    return;
+  }
+  const detail = jsonDetails("View complete " + title.toLowerCase(), data);
+  detail.id = `section-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+  panel.append(detail);
 }
 
 function potentialCveNotice(summary = false) {
@@ -197,7 +230,7 @@ function potentialCveNotice(summary = false) {
     cveSignals.length === 1 ? "Potential CVE exposure" : `${cveSignals.length} potential CVE exposures`));
   for (const finding of cveSignals) {
     notice.append(element("h3", "", finding.title || finding.cve_id));
-    notice.append(element("p", "", `Patch status: ${finding.patch_status || "unknown"}. This is an observed stack signal, not a confirmed vulnerability.`));
+    notice.append(element("p", "", `Patch status: ${finding.patch_status || "unknown"}. This is an observed platform signal, not a confirmed vulnerability.`));
     if (!summary) notice.append(facts([
       ["CVE", finding.cve_id], ["Observed evidence", finding.evidence]
     ]));
@@ -226,9 +259,11 @@ function renderSummary() {
   const risk = scan.risk || {};
   const score = element("div", "score");
   score.append(element("strong", "", risk.score ?? "—"), element("span", "", "/ 100 attention points"));
+  const scoredSections = (risk.sections || []).filter(item => Number(item.points) > 0)
+    .map(item => `${item.name} +${item.points}`);
   grid.append(card("Attention score", append(element("div"), score,
     element("p", "", risk.label || "No score available"),
-    element("p", "", (risk.findings || []).length + " scored findings"))));
+    element("p", "", scoredSections.join(" · ") || "No scored signals"))));
   const evidence = card("Evidence", facts([
     ["HTTP responses", responses.length], ["Saved bodies", responses.filter(item => item.body_available).length],
     ["Technologies", (scan.components || []).length],
